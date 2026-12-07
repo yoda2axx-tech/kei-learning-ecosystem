@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Gift, GraduationCap, Heart,
+  BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Coins, Gift, GraduationCap, Heart,
   Pencil, Plus, Search, Trash2, Trophy, Users, X,
 } from "lucide-react";
 import { api, type ApiResponse } from "./api";
@@ -13,7 +13,7 @@ const FIELDS = actionFields<typeof Actions>();
 type Dashboard = ApiResponse<typeof api, "adminDashboard">;
 type Order = Dashboard["orders"][number];
 type ReferralCode = Dashboard["referralCodes"][number];
-type Tab = "sales" | "members" | "completion" | "feedback" | "calendar" | "referral" | "mentor";
+type Tab = "sales" | "members" | "completion" | "feedback" | "calendar" | "referral" | "mentor" | "coins";
 type Period = "daily" | "weekly" | "monthly";
 
 const rupiah = (n: number) => "Rp" + n.toLocaleString("id-ID");
@@ -147,6 +147,7 @@ export function AdminDashboardPage({
     { id: "calendar", label: "Kalender Plan", icon: <CalendarDays size={16} /> },
     { id: "referral", label: "Kode Referral", icon: <Gift size={16} /> },
     { id: "mentor", label: "Mentor", icon: <GraduationCap size={16} /> },
+    { id: "coins", label: "Paket Koin", icon: <Coins size={16} /> },
   ];
 
   return (
@@ -155,7 +156,7 @@ export function AdminDashboardPage({
       <h1 className="title">Dashboard Admin</h1>
       <p className="sub">
         Rekap penjualan, anggota, penyelesaian course, feedback peserta, kalender plan,
-        kode referral, dan mentor KEI.
+        kode referral, mentor, dan paket top up koin KEI.
       </p>
       <div className="admin-tabs" role="tablist" aria-label="Menu dashboard admin">
         {tabs.map((t) => (
@@ -197,6 +198,7 @@ export function AdminDashboardPage({
           {tab === "mentor" && (
             <MentorTab mentors={d.mentors} requests={d.mentorRequests} token={token} showToast={showToast} />
           )}
+          {tab === "coins" && <CoinsTab token={token} showToast={showToast} />}
           {tab === "referral" && (
             <ReferralTab codes={d.referralCodes} members={d.members} token={token} showToast={showToast} />
           )}
@@ -1230,6 +1232,206 @@ function MentorTab({
                   <td>{r.mentorName}{r.note ? <><br /><small className="sub">{r.note}</small></> : null}</td>
                   <td>{fmtDate(r.createdAt)}</td>
                   <td><span className={`pill${statusPill(r.status)}`}>{r.status.toUpperCase()}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+
+// ---------- Paket top up koin ----------
+
+type CoinPackage = ApiResponse<typeof api, "coinWallet">["packages"][number];
+
+function CoinsTab({ token, showToast }: { token: string; showToast: (m: string) => void }) {
+  const queryClient = useQueryClient();
+  const wallet = useQuery({
+    queryKey: ["coin-wallet", token],
+    queryFn: () => api.coinWallet({ token }),
+  });
+  const [editing, setEditing] = useState<CoinPackage | null>(null);
+  const [coins, setCoins] = useState("");
+  const [price, setPrice] = useState("");
+  const [active, setActive] = useState(true);
+  const [error, setError] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.saveCoinPackage({
+        token,
+        packageId: editing?.id ?? null,
+        coins: Number(coins),
+        price: Number(price),
+        active,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+      setEditing(null);
+      setCoins("");
+      setPrice("");
+      setActive(true);
+      showToast("Paket top up koin tersimpan.");
+    },
+    onError: (e) => setError(errText(e)),
+  });
+  const remove = useMutation({
+    mutationFn: (packageId: number) => api.deleteCoinPackage({ token, packageId }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+      setConfirmDeleteId(null);
+      showToast("Paket top up koin dihapus.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const startEdit = (pkg: CoinPackage) => {
+    setEditing(pkg);
+    setCoins(String(pkg.coins));
+    setPrice(String(pkg.price));
+    setActive(pkg.active);
+    setError("");
+  };
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!coins.trim() || Number.isNaN(Number(coins)) || Number(coins) < 1) {
+      setError("Isi jumlah koin (minimal 1).");
+      return;
+    }
+    if (!price.trim() || Number.isNaN(Number(price)) || Number(price) < 0) {
+      setError("Isi harga paket dalam Rupiah.");
+      return;
+    }
+    setError("");
+    save.mutate();
+  };
+
+  return (
+    <section aria-label="Paket top up koin">
+      <h2 className="admin-h2">Paket Top Up Koin</h2>
+      <p className="sub" style={{ fontSize: 14 }}>
+        Paket ini yang dilihat member saat top up koin untuk mengirim gift. Ubah jumlah
+        koin atau harganya di sini; perubahan langsung berlaku.
+      </p>
+
+      <div className="card" style={{ marginTop: 16, maxWidth: 640 }}>
+        <h3 style={{ marginTop: 0, fontSize: 18 }}>
+          {editing ? `Edit Paket ${editing.coins.toLocaleString("id-ID")} Koin` : "Tambah Paket Koin"}
+        </h3>
+        <form onSubmit={onSubmit}>
+          <div className="form-2col">
+            <div>
+              <label className="flabel" htmlFor="coin-package-coins">Jumlah koin</label>
+              <input
+                id="coin-package-coins"
+                className="field"
+                inputMode="numeric"
+                value={coins}
+                {...FIELDS.saveCoinPackage.coins}
+                onChange={(e) => setCoins(e.target.value)}
+                placeholder="Mis. 100"
+              />
+            </div>
+            <div>
+              <label className="flabel" htmlFor="coin-package-price">Harga (Rp)</label>
+              <input
+                id="coin-package-price"
+                className="field"
+                inputMode="numeric"
+                value={price}
+                {...FIELDS.saveCoinPackage.price}
+                onChange={(e) => setPrice(e.target.value)}
+                placeholder="Mis. 10000"
+              />
+            </div>
+          </div>
+          <label style={{ display: "flex", gap: 9, alignItems: "center", margin: "4px 0 14px" }}>
+            <input
+              type="checkbox"
+              checked={active}
+              onChange={(e) => setActive(e.target.checked)}
+              style={{ width: 19, height: 19, accentColor: "var(--accent)" }}
+            />
+            Paket aktif (bisa dibeli member)
+          </label>
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button type="submit" className="btn primary" disabled={save.isPending}>
+              {save.isPending ? "Menyimpan…" : editing ? "Simpan Paket" : "Tambah Paket"}
+            </button>
+            {editing && (
+              <button
+                type="button"
+                className="btn outline"
+                onClick={() => { setEditing(null); setCoins(""); setPrice(""); setActive(true); }}
+              >
+                Batal Edit
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+
+      {wallet.isPending ? (
+        <p className="sub" style={{ marginTop: 18 }}>Memuat paket koin…</p>
+      ) : (wallet.data?.packages ?? []).length === 0 ? (
+        <div className="card empty" style={{ marginTop: 18 }}>
+          <b>Belum ada paket koin</b>
+          Tambah paket top up pertama lewat form di atas.
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr><th>Paket</th><th>Harga</th><th>Status</th><th>Aksi</th></tr>
+            </thead>
+            <tbody>
+              {(wallet.data?.packages ?? []).map((pkg) => (
+                <tr key={pkg.id}>
+                  <td><b>{pkg.coins.toLocaleString("id-ID")} koin</b></td>
+                  <td>{rupiah(pkg.price)}</td>
+                  <td>
+                    <span className={`pill${pkg.active ? "" : " gray"}`}>
+                      {pkg.active ? "AKTIF" : "NONAKTIF"}
+                    </span>
+                  </td>
+                  <td>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn outline small"
+                        onClick={() => startEdit(pkg)}
+                        aria-label={`Edit paket ${pkg.coins} koin`}
+                      >
+                        <Pencil size={14} /> Edit
+                      </button>
+                      {confirmDeleteId === pkg.id ? (
+                        <button
+                          type="button"
+                          className="btn danger-soft small"
+                          disabled={remove.isPending}
+                          onClick={() => remove.mutate(pkg.id)}
+                          aria-label={`Ya, hapus paket ${pkg.coins} koin`}
+                        >
+                          Ya, Hapus
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn danger-soft small"
+                          onClick={() => setConfirmDeleteId(pkg.id)}
+                          aria-label={`Hapus paket ${pkg.coins} koin`}
+                        >
+                          <Trash2 size={14} /> Hapus
+                        </button>
+                      )}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>

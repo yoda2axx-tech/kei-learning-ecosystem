@@ -36,6 +36,20 @@
       "when": 1796624294412,
       "tag": "0005_placement_test_dan_meta_kurikulum",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796625004309,
+      "tag": "0006_gift_antar_anggota",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796625004309,
+      "tag": "0007_sistem_koin_klaim_topup",
+      "breakpoints": true
     }
   ]
 }

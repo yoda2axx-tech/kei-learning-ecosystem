@@ -279,6 +279,7 @@ table.plain th { background: #f2f7f3; }
 /* ---------- learning: jalur level, paket, placement test ---------- */
 .section-head { margin: 34px 0 18px; }
 .section-head h2 { margin: 0 0 4px; font-size: 24px; }
+.section-head h3 { margin: 0 0 4px; font-size: 20px; }
 .section-head p { margin: 0; color: var(--dim); line-height: 1.55; max-width: 720px; }
 .placement-card {
   margin-top: 22px; display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap;

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-Award, BarChart3, BookOpen, Building2, CalendarDays, Flame, Gift, GraduationCap, Heart, Home,
+Award, BarChart3, BookOpen, Building2, CalendarDays, Coffee, Coins, FileSpreadsheet, FileText, Flame, Flower2, Gift, GraduationCap, Heart, Home,
 ClipboardCheck, Info, Lock, LogOut, Menu, MessageCircle, MessagesSquare, Pencil, PlayCircle, Plus,
-RotateCcw, Search, Send, Share2, ShieldCheck, ShoppingCart, Sparkles, Ticket, Trash2,
+RotateCcw, Search, Send, Share2, ShieldCheck, ShoppingCart, Sparkles, Star, ThumbsUp, Ticket, Trash2,
 Trophy, Users, Video, X,
 } from "lucide-react";
 import { api, type ApiResponse } from "./api";
@@ -20,6 +20,8 @@ import coverBundle from "./assets/course-bundle.jpg";
 import coverLevel3 from "./assets/course-level3-control.jpg";
 import coverLevel4 from "./assets/course-level4-dashboard.webp";
 import coverLevel5 from "./assets/course-level5-automation.webp";
+import coverSpreadsheet from "./assets/course-spreadsheet.jpg";
+import coverWord from "./assets/course-word.jpg";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -82,6 +84,14 @@ const COURSE_COVERS: Record<string, { src: string; alt: string }> = {
     src: coverSql,
     alt: "Kode query database SQL di layar laptop",
   },
+  "spreadsheet-google-sheets": {
+    src: coverSpreadsheet,
+    alt: "Seseorang bekerja dengan Google Sheets dan grafik lingkaran di laptop",
+  },
+  "word-microsoft-word": {
+    src: coverWord,
+    alt: "Seseorang menulis dokumen Microsoft Word di laptop",
+  },
 };
 
 const LEVEL_COVERS: Record<string, { src: string; alt: string }> = {
@@ -92,6 +102,14 @@ const LEVEL_COVERS: Record<string, { src: string; alt: string }> = {
   "LEVEL 5 · AUTOMATION": { src: coverLevel5, alt: "Kode otomasi di laptop" },
   TEMATIK: { src: coverHrd, alt: "Tim profesional di kantor" },
   "PAKET KURSUS INTI": { src: coverBundle, alt: "Wisuda dan karier" },
+  "SPREADSHEET · GOOGLE SHEETS": {
+    src: coverSpreadsheet,
+    alt: "Bekerja dengan Google Sheets di laptop",
+  },
+  "WORD · MICROSOFT WORD": {
+    src: coverWord,
+    alt: "Menulis dokumen Microsoft Word di laptop",
+  },
 };
 
 function courseCover(course: { slug: string; level: string; title: string }) {
@@ -114,6 +132,7 @@ export function App() {
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
+  const [chatTargetId, setChatTargetId] = useState<number | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const showToast = (msg: string) => {
@@ -140,6 +159,11 @@ export function App() {
     setPage(p);
     setDrawer(false);
     window.scrollTo(0, 0);
+  };
+
+  const goChat = (userId: number) => {
+    setChatTargetId(userId);
+    go("chat");
   };
 
   const openAuth = (tab: "login" | "register") => {
@@ -286,6 +310,14 @@ export function App() {
           <div className="top-actions">
             {user ? (
               <>
+                <button
+                  type="button"
+                  className="btn soft small"
+                  onClick={() => go("home")}
+                  aria-label={`Saldo koin ${user.coinBalance} koin. Buka Beranda untuk klaim dan top up koin`}
+                >
+                  <Coins size={16} /> {user.coinBalance.toLocaleString("id-ID")} koin
+                </button>
                 <div className="avatar" aria-hidden>{initials(user.name)}</div>
                 <div className="top-user-name">
                   <b style={{ display: "block", lineHeight: 1.15 }}>{user.name}</b>
@@ -318,7 +350,7 @@ export function App() {
         </header>
 
         {page === "home" && (
-          <HomePage me={me} user={user} go={go} openAuth={openAuth} token={token} />
+          <HomePage me={me} user={user} go={go} openAuth={openAuth} token={token} showToast={showToast} />
         )}
         {page === "learning" && (
           <LearningPage token={token} user={user} openAuth={openAuth} search={search} showToast={showToast} />
@@ -342,7 +374,9 @@ export function App() {
         {page === "community" && user && (
           <CommunityPage token={token} user={user} me={me} showToast={showToast} />
         )}
-        {page === "chat" && user && <ChatPage token={token} showToast={showToast} />}
+        {page === "chat" && user && (
+          <ChatPage token={token} user={user} showToast={showToast} initialContactId={chatTargetId} />
+        )}
         {page === "live" && (
           <LivePage token={token} user={user} openAuth={openAuth} showToast={showToast} />
         )}
@@ -353,7 +387,7 @@ export function App() {
           <FeedbackPage token={token} user={user} openAuth={openAuth} showToast={showToast} />
         )}
         {page === "mentor" && (
-          <MentorPage token={token} user={user} openAuth={openAuth} showToast={showToast} go={go} />
+          <MentorPage token={token} user={user} openAuth={openAuth} showToast={showToast} onChat={goChat} />
         )}
         {page === "corporate" && (
           <CorporatePage token={token} showToast={showToast} go={go} />
@@ -499,13 +533,14 @@ function AuthModal({
 // ---------- beranda ----------
 
 function HomePage({
-  me, user, go, openAuth, token,
+  me, user, go, openAuth, token, showToast,
 }: {
   me: Me | undefined;
   user: User | null;
   go: (p: Page) => void;
   openAuth: (t: "login" | "register") => void;
   token: string;
+  showToast: (m: string) => void;
 }) {
   const catalog = useQuery({ queryKey: ["catalog", token], queryFn: () => api.getCatalog({ token }) });
   const myCourses = (catalog.data?.courses ?? []).filter((c) => c.enrolled);
@@ -514,9 +549,9 @@ function HomePage({
   const pct = totalLessons > 0 ? Math.round((doneLessons / totalLessons) * 100) : 0;
 
   const features: Array<[Page, ReactNode, string, string]> = [
-    ["learning", <BookOpen size={18} />, "Learning Path", "Jalur Level 1–5, Paket Level 1–4, tematik di Level 5, dan Placement Test gratis."],
+    ["learning", <BookOpen size={18} />, "Learning Path", "Tiga jalur terpisah: Excel Level 1–5, Spreadsheet (Google Sheets), dan Word (Microsoft Word)."],
     ["community", <Users size={18} />, "Community", "Diskusi, study group, sharing, mentoring, alumni dan networking daerah."],
-    ["chat", <MessagesSquare size={18} />, "Pesan Langsung", "Kirim pesan antar member, mentor, dan team KEI."],
+    ["chat", <MessagesSquare size={18} />, "Pesan Langsung", "Cari anggota, chat antar member dan mentor, kirim gift memakai koin."],
     ["live", <Video size={18} />, "Live Class", "Webinar, workshop dan live learning dengan mentor."],
     ["voucher", <Ticket size={18} />, "Reward & Voucher", "Klaim voucher, redeem kode, dan kumpulkan points."],
     ["referral", <Gift size={18} />, "Referral & Partner", "Ajak teman bergabung dan dapatkan points referral."],
@@ -582,6 +617,8 @@ function HomePage({
         </div>
       </div>
 
+      {user && <CoinWalletCard token={token} showToast={showToast} />}
+
       <h2 style={{ marginTop: 34, fontSize: 24 }}>Semua kebutuhanmu dalam satu tempat</h2>
       <div className="feature-grid">
         {features.map(([p, icon, title, desc]) => (
@@ -612,7 +649,11 @@ function CourseCard({
     <article className={`card course${wide ? " paket-card" : ""}`}>
       <div className="cover">
         <img src={cover.src} alt={cover.alt} loading="lazy" />
-        {course.enrolled && <span className="pill cover-badge">TERDAFTAR</span>}
+        {course.enrolled ? (
+          <span className="pill cover-badge">TERDAFTAR</span>
+        ) : course.price === null ? (
+          <span className="pill amber cover-badge">SEGERA HADIR</span>
+        ) : null}
       </div>
       <div className="body">
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -642,7 +683,7 @@ function CourseCard({
                 {rupiah(276000)}
               </s>
             )}
-            {course.price === null ? "Coming soon" : course.price === 0 ? "Gratis" : rupiah(course.price)}
+            {course.price === null ? "Segera hadir" : course.price === 0 ? "Gratis" : rupiah(course.price)}
           </span>
           <button type="button" className={`btn small ${course.enrolled ? "soft" : "primary"}`}
             onClick={() => onOpen(course)} aria-label={`Lihat detail ${course.title}`}>
@@ -882,7 +923,87 @@ function PlacementCard({
   );
 }
 
-// ---------- learning ----------
+// ---------- jalur course: Excel / Spreadsheet / Word ----------
+
+type LearningTrack = "excel" | "spreadsheet" | "word";
+
+const LEARNING_TRACKS: Array<{
+  id: LearningTrack;
+  label: string;
+  note: string;
+  icon: ReactNode;
+}> = [
+  { id: "excel", label: "Excel", note: "Level 1–5", icon: <BarChart3 size={18} /> },
+  { id: "spreadsheet", label: "Spreadsheet", note: "Segera hadir", icon: <FileSpreadsheet size={18} /> },
+  { id: "word", label: "Word", note: "Segera hadir", icon: <FileText size={18} /> },
+];
+
+function courseTrack(course: Course): LearningTrack {
+  if (course.level.startsWith("SPREADSHEET") || course.slug === "spreadsheet-google-sheets")
+    return "spreadsheet";
+  if (course.level.startsWith("WORD") || course.slug === "word-microsoft-word") return "word";
+  return "excel";
+}
+
+// Course Spreadsheet & Word punya 3 tingkat: Dasar (4 materi), Menengah (3),
+// Lanjutan (3). Materi tersimpan berurutan, jadi tingkat ditentukan posisinya.
+const COURSE_TIERS = [
+  { label: "Dasar", from: 0, to: 4 },
+  { label: "Menengah", from: 4, to: 7 },
+  { label: "Lanjutan", from: 7, to: 10 },
+] as const;
+
+function isTieredCourse(course: Course): boolean {
+  return courseTrack(course) !== "excel" && course.lessons.length > 0;
+}
+
+function TieredLessonList({
+  course, onToggle,
+}: {
+  course: Course;
+  onToggle?: (lessonId: number, done: boolean) => void;
+}) {
+  return (
+    <div>
+      {COURSE_TIERS.map((tier) => {
+        const lessons = course.lessons.slice(tier.from, tier.to);
+        if (lessons.length === 0) return null;
+        return (
+          <div key={tier.label} style={{ marginTop: 14 }}>
+            <span className="pill">{tier.label}</span>
+            <span className="sub" style={{ fontSize: 12.5, marginLeft: 8 }}>
+              {lessons.length} materi
+            </span>
+            <div>
+              {lessons.map((l, i) => (
+                <div key={l.id} className="lesson-row">
+                  {course.enrolled && onToggle ? (
+                    <input
+                      type="checkbox"
+                      checked={l.done}
+                      aria-label={`Tandai materi selesai: ${l.title}`}
+                      onChange={(e) => onToggle(l.id, e.target.checked)}
+                    />
+                  ) : (
+                    <span className="pill gray">{tier.from + i + 1}</span>
+                  )}
+                  <span
+                    style={{
+                      textDecoration: l.done ? "line-through" : "none",
+                      color: l.done ? "var(--dim)" : "inherit",
+                    }}
+                  >
+                    {l.title}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function LearningPage({
   token, user, openAuth, search, showToast,
@@ -894,6 +1015,7 @@ function LearningPage({
   showToast: (m: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const [track, setTrack] = useState<LearningTrack>("excel");
   const [openCourseId, setOpenCourseId] = useState<number | null>(null);
   const [editCourse, setEditCourse] = useState<Course | null>(null);
   const [addingCourse, setAddingCourse] = useState(false);
@@ -906,14 +1028,13 @@ function LearningPage({
     const q = search.trim().toLowerCase();
     return q ? all.filter((c) => `${c.title} ${c.tagline} ${c.level}`.toLowerCase().includes(q)) : all;
   }, [catalog.data, search]);
+  const searching = search.trim().length > 0;
+  const byTrack = (t: LearningTrack) => courses.filter((c) => courseTrack(c) === t);
+  const visibleTracks = searching
+    ? LEARNING_TRACKS.filter((t) => byTrack(t.id).length > 0)
+    : LEARNING_TRACKS.filter((t) => t.id === track);
   const openCourse = (catalog.data?.courses ?? []).find((c) => c.id === openCourseId) ?? null;
   const pendingOrders = (catalog.data?.orders ?? []).filter((o) => o.status !== "lunas");
-  const jalur = courses.filter((c) => /^LEVEL [1-5]/.test(c.level));
-  const paket = courses.filter((c) => c.level === "PAKET KURSUS INTI");
-  const tematik = courses.filter((c) => c.level === "TEMATIK");
-  const lainnya = courses.filter(
-    (c) => !/^LEVEL [1-5]/.test(c.level) && c.level !== "PAKET KURSUS INTI" && c.level !== "TEMATIK",
-  );
 
   const confirm = useMutation({
     mutationFn: (orderId: number) => api.confirmPayment({ token, orderId }),
@@ -944,14 +1065,198 @@ function LearningPage({
     onError: (e) => showToast(errText(e)),
   });
 
+  const cardProps = {
+    isAdmin,
+    onOpen: (course: Course) => setOpenCourseId(course.id),
+    onEdit: setEditCourse,
+    onDelete: setDeleteTarget,
+  };
+
+  const renderExcelTrack = (trackCourses: Course[]) => {
+    const jalur = trackCourses.filter((c) => /^LEVEL [1-5]/.test(c.level));
+    const paket = trackCourses.filter((c) => c.level === "PAKET KURSUS INTI");
+    const tematik = trackCourses.filter((c) => c.level === "TEMATIK");
+    const lainnya = trackCourses.filter(
+      (c) => !/^LEVEL [1-5]/.test(c.level) && c.level !== "PAKET KURSUS INTI" && c.level !== "TEMATIK",
+    );
+    return (
+      <section aria-label="Jalur Excel">
+        <div className="section-head">
+          <h2>Excel</h2>
+          <p>
+            Kurikulum Excel 2027: Level 1–4 kursus inti, Level 5 e-course lanjutan,
+            Paket Level 1–4, dan course tematik/profesi di Level 5.
+          </p>
+        </div>
+
+        {!searching && (
+          <PlacementCard
+            token={token}
+            user={user}
+            openAuth={openAuth}
+            showToast={showToast}
+            onOpenCourseSlug={(slug) => {
+              const target = (catalog.data?.courses ?? []).find((c) => c.slug === slug);
+              if (target) setOpenCourseId(target.id);
+              else showToast("Course rekomendasi belum ditemukan di katalog.");
+            }}
+          />
+        )}
+
+        {jalur.length > 0 && (
+          <section aria-label="Jalur belajar 5 level">
+            <div className="section-head">
+              <h3>Jalur Belajar 5 Level</h3>
+              <p>
+                Level 1–4 adalah kursus inti, Level 5 adalah e-course lanjutan.
+                Naik level bertahap dari data mentah sampai laporan otomatis.
+              </p>
+            </div>
+            <div className="grid" style={{ marginTop: 0 }}>
+              {jalur.map((c) => (
+                <CourseCard key={c.id} course={c} {...cardProps} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {paket.map((c) => (
+          <section key={c.id} aria-label="Paket Level 1 sampai 4" style={{ marginTop: 26 }}>
+            <CourseCard course={c} wide {...cardProps} />
+          </section>
+        ))}
+
+        {tematik.length > 0 && (
+          <section aria-label="Course tematik di Level 5">
+            <div className="section-head">
+              <h3>Tematik di Level 5</h3>
+              <p>
+                Course tematik/profesi untuk pendalaman di Level 5, sesuai bidang kerja
+                dan kebutuhan datamu.
+              </p>
+            </div>
+            <div className="grid" style={{ marginTop: 0 }}>
+              {tematik.map((c) => (
+                <CourseCard key={c.id} course={c} {...cardProps} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {lainnya.length > 0 && (
+          <section aria-label="Kursus lainnya">
+            <div className="section-head">
+              <h3>Kursus Lainnya</h3>
+              <p>Course tambahan dari KEI Learning di luar jalur level dan tematik.</p>
+            </div>
+            <div className="grid" style={{ marginTop: 0 }}>
+              {lainnya.map((c) => (
+                <CourseCard key={c.id} course={c} {...cardProps} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {!searching && (
+          <section className="card" style={{ marginTop: 30 }} aria-label="Syarat teknis belajar Excel">
+            <b style={{ fontFamily: "Archivo, sans-serif", display: "flex", alignItems: "center", gap: 8, fontSize: 17 }}>
+              <Info size={19} aria-hidden /> Syarat Teknis Excel
+            </b>
+            <ul className="sub" style={{ lineHeight: 1.65, paddingLeft: 20, margin: "10px 0 0", fontSize: 14.5 }}>
+              <li>
+                Gunakan <b style={{ color: "var(--text)" }}>Excel 365 atau 2021</b> — XLOOKUP di
+                Level 4 dan Dynamic Array di Level 5 membutuhkan versi ini (INDEX-MATCH bisa
+                menjadi alternatif).
+              </li>
+              <li>
+                Pengguna <b style={{ color: "var(--text)" }}>Mac</b> fiturnya lebih terbatas:
+                Power Query dan VBA tidak selengkap di Windows.
+              </li>
+              <li>
+                File Macro <b style={{ color: "var(--text)" }}>.xlsm</b> sering diblokir kantor,
+                jadi perhatikan kebijakan IT tempatmu bekerja.
+              </li>
+            </ul>
+          </section>
+        )}
+      </section>
+    );
+  };
+
+  const renderTieredTrack = (
+    title: string,
+    platform: string,
+    trackCourses: Course[],
+  ) => (
+    <section aria-label={`Jalur ${title}`}>
+      <div className="section-head">
+        <h2>{title}</h2>
+        <p>
+          Course {title} dengan platform {platform}, tersusun dalam 3 tingkat —
+          Dasar, Menengah, dan Lanjutan — dengan total 10 materi. Statusnya{" "}
+          <b style={{ color: "var(--text)" }}>segera hadir</b>: deskripsi dan daftar
+          materinya sudah bisa kamu lihat, tapi harganya belum ditentukan jadi
+          belum bisa dibeli.
+        </p>
+      </div>
+      {trackCourses.map((c) => (
+        <div key={c.id} style={{ marginTop: 18 }}>
+          <CourseCard course={c} wide {...cardProps} />
+          {c.lessons.length > 0 && (
+            <section
+              className="card"
+              style={{ marginTop: 18 }}
+              aria-label={`Daftar materi ${c.title}`}
+            >
+              <b style={{ fontFamily: "Archivo, sans-serif", fontSize: 17 }}>
+                Materi {title} ({c.lessons.length})
+              </b>
+              <TieredLessonList course={c} />
+              {c.price === null && (
+                <div className="form-ok" style={{ marginBottom: 0 }}>
+                  Course {title} ini segera hadir. Pantau terus halaman Learning, ya —
+                  begitu harganya ditentukan, course ini bisa langsung dibeli di sini.
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      ))}
+      {trackCourses.length === 0 && (
+        <div className="card empty">
+          <b>Belum ada course {title}</b>
+          Course {title} sedang disiapkan KEI.
+        </div>
+      )}
+    </section>
+  );
+
   return (
     <main className="page">
       <div className="eyebrow">Learning Center</div>
-      <h1 className="title">Jalur belajar Excel Level 1–5.</h1>
+      <h1 className="title">Tiga jalur belajar: Excel, Spreadsheet, dan Word.</h1>
       <p className="sub">
-        Level 1–4 kursus inti, Level 5 e-course lanjutan, plus course tematik/profesi di
-        Level 5. Belum tahu mulai dari mana? Ikuti Placement Test gratis di bawah ini.
+        Jalur Excel Level 1–5 sudah bisa diikuti sekarang. Jalur Spreadsheet
+        (Google Sheets) dan Word (Microsoft Word) segera hadir — lihat dulu
+        deskripsi dan daftar materinya di tab masing-masing.
       </p>
+
+      <div className="admin-tabs" role="tablist" aria-label="Pilih jalur course" style={{ marginTop: 22 }}>
+        {LEARNING_TRACKS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={track === t.id}
+            aria-label={`Jalur ${t.label}`}
+            className={track === t.id ? "active" : ""}
+            onClick={() => setTrack(t.id)}
+          >
+            {t.icon} {t.label}
+            <small style={{ fontWeight: 700, opacity: 0.75 }}>{t.note}</small>
+          </button>
+        ))}
+      </div>
 
       {isAdmin && (
         <div
@@ -1000,18 +1305,6 @@ function LearningPage({
         </div>
       )}
 
-      <PlacementCard
-        token={token}
-        user={user}
-        openAuth={openAuth}
-        showToast={showToast}
-        onOpenCourseSlug={(slug) => {
-          const target = (catalog.data?.courses ?? []).find((c) => c.slug === slug);
-          if (target) setOpenCourseId(target.id);
-          else showToast("Course rekomendasi belum ditemukan di katalog.");
-        }}
-      />
-
       {catalog.isPending ? (
         <p className="sub" style={{ marginTop: 24 }}>Memuat katalog kursus…</p>
       ) : courses.length === 0 ? (
@@ -1020,91 +1313,20 @@ function LearningPage({
           Coba kata kunci pencarian lain.
         </div>
       ) : (
-        <>
-          {jalur.length > 0 && (
-            <section aria-label="Jalur belajar 5 level">
-              <div className="section-head">
-                <h2>Jalur Belajar 5 Level</h2>
-                <p>
-                  Level 1–4 adalah kursus inti, Level 5 adalah e-course lanjutan.
-                  Naik level bertahap dari data mentah sampai laporan otomatis.
-                </p>
-              </div>
-              <div className="grid" style={{ marginTop: 0 }}>
-                {jalur.map((c) => (
-                  <CourseCard key={c.id} course={c} isAdmin={isAdmin}
-                    onOpen={(course) => setOpenCourseId(course.id)}
-                    onEdit={setEditCourse} onDelete={setDeleteTarget} />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {paket.map((c) => (
-            <section key={c.id} aria-label="Paket Level 1 sampai 4" style={{ marginTop: 26 }}>
-              <CourseCard course={c} isAdmin={isAdmin} wide
-                onOpen={(course) => setOpenCourseId(course.id)}
-                onEdit={setEditCourse} onDelete={setDeleteTarget} />
-            </section>
-          ))}
-
-          {tematik.length > 0 && (
-            <section aria-label="Course tematik di Level 5">
-              <div className="section-head">
-                <h2>Tematik di Level 5</h2>
-                <p>
-                  Course tematik/profesi untuk pendalaman di Level 5, sesuai bidang kerja
-                  dan kebutuhan datamu.
-                </p>
-              </div>
-              <div className="grid" style={{ marginTop: 0 }}>
-                {tematik.map((c) => (
-                  <CourseCard key={c.id} course={c} isAdmin={isAdmin}
-                    onOpen={(course) => setOpenCourseId(course.id)}
-                    onEdit={setEditCourse} onDelete={setDeleteTarget} />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {lainnya.length > 0 && (
-            <section aria-label="Kursus lainnya">
-              <div className="section-head">
-                <h2>Kursus Lainnya</h2>
-                <p>Course tambahan dari KEI Learning di luar jalur level dan tematik.</p>
-              </div>
-              <div className="grid" style={{ marginTop: 0 }}>
-                {lainnya.map((c) => (
-                  <CourseCard key={c.id} course={c} isAdmin={isAdmin}
-                    onOpen={(course) => setOpenCourseId(course.id)}
-                    onEdit={setEditCourse} onDelete={setDeleteTarget} />
-                ))}
-              </div>
-            </section>
-          )}
-        </>
+        visibleTracks.map((t) =>
+          t.id === "excel" ? (
+            <div key={t.id}>{renderExcelTrack(byTrack("excel"))}</div>
+          ) : t.id === "spreadsheet" ? (
+            <div key={t.id}>
+              {renderTieredTrack("Spreadsheet", "Google Sheets", byTrack("spreadsheet"))}
+            </div>
+          ) : (
+            <div key={t.id}>
+              {renderTieredTrack("Word", "Microsoft Word", byTrack("word"))}
+            </div>
+          ),
+        )
       )}
-
-      <section className="card" style={{ marginTop: 30 }} aria-label="Syarat teknis belajar">
-        <b style={{ fontFamily: "Archivo, sans-serif", display: "flex", alignItems: "center", gap: 8, fontSize: 17 }}>
-          <Info size={19} aria-hidden /> Syarat Teknis
-        </b>
-        <ul className="sub" style={{ lineHeight: 1.65, paddingLeft: 20, margin: "10px 0 0", fontSize: 14.5 }}>
-          <li>
-            Gunakan <b style={{ color: "var(--text)" }}>Excel 365 atau 2021</b> — XLOOKUP di
-            Level 4 dan Dynamic Array di Level 5 membutuhkan versi ini (INDEX-MATCH bisa
-            menjadi alternatif).
-          </li>
-          <li>
-            Pengguna <b style={{ color: "var(--text)" }}>Mac</b> fiturnya lebih terbatas:
-            Power Query dan VBA tidak selengkap di Windows.
-          </li>
-          <li>
-            File Macro <b style={{ color: "var(--text)" }}>.xlsm</b> sering diblokir kantor,
-            jadi perhatikan kebijakan IT tempatmu bekerja.
-          </li>
-        </ul>
-      </section>
 
       {(catalog.data?.orders ?? []).length > 0 && (
         <>
@@ -1192,7 +1414,7 @@ function LearningPage({
               </button>
             </div>
             <p className="sub">
-              Katalog Learning akan dikembalikan ke kurikulum bawaan KEI (Level 1–5, Paket Level 1–4, dan tematik). Editan pada kursus bawaan
+              Katalog Learning akan dikembalikan ke katalog bawaan KEI (jalur Excel Level 1–5, Paket Level 1–4, tematik, Spreadsheet, dan Word). Editan pada kursus bawaan
               dipulihkan, dan kursus tambahan yang pernah ditambah admin akan dihapus.
             </p>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
@@ -1219,6 +1441,8 @@ const COURSE_LEVELS = [
   "LEVEL 5 · AUTOMATION",
   "TEMATIK",
   "PAKET KURSUS INTI",
+  "SPREADSHEET · GOOGLE SHEETS",
+  "WORD · MICROSOFT WORD",
 ] as const;
 type CourseLevel = (typeof COURSE_LEVELS)[number];
 
@@ -1300,7 +1524,7 @@ function CourseFormModal({
             {...FIELDS.createCourse.description} required rows={4}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Jelaskan isi dan manfaat course ini…" />
-          <label className="flabel" htmlFor="course-price">Harga (Rp) — kosongkan untuk “Coming soon”</label>
+          <label className="flabel" htmlFor="course-price">Harga (Rp) — kosongkan untuk “Segera hadir”</label>
           <input id="course-price" className="field" value={price} inputMode="numeric"
             onChange={(e) => setPrice(e.target.value)} placeholder="Mis. 35000" />
           {error && <div className="form-error" role="alert">{error}</div>}
@@ -1382,6 +1606,12 @@ function CourseModal({
             {course.enrolled && (
               <div className="progress" style={{ margin: "8px 0 4px" }}><span style={{ width: `${pct}%` }} /></div>
             )}
+            {isTieredCourse(course) ? (
+              <TieredLessonList
+                course={course}
+                onToggle={(lessonId, done) => toggle.mutate({ lessonId, done })}
+              />
+            ) : (
             <div>
               {course.lessons.map((l, i) => (
                 <div key={l.id} className="lesson-row">
@@ -1401,13 +1631,14 @@ function CourseModal({
                 </div>
               ))}
             </div>
+            )}
           </>
         )}
 
         {error && <div className="form-error" role="alert">{error}</div>}
 
         {course.price === null ? (
-          <div className="form-ok">Kursus ini segera hadir. Pantau terus halaman Learning, ya.</div>
+          <div className="form-ok">Course ini segera hadir dan belum bisa dibeli karena harganya belum ditentukan. Pantau terus halaman Learning, ya.</div>
         ) : course.enrolled ? (
           <p className="sub" style={{ fontSize: 13.5 }}>
             Centang materi yang sudah kamu selesaikan untuk mencatat progres dan mengumpulkan points.
@@ -1471,6 +1702,7 @@ function CommunityPage({
   const [body, setBody] = useState("");
   const [error, setError] = useState("");
   const [commentDraft, setCommentDraft] = useState<Record<number, string>>({});
+  const [giftTarget, setGiftTarget] = useState<{ id: number; name: string; role: string } | null>(null);
   const feed = useQuery({ queryKey: ["community", token], queryFn: () => api.community({ token }) });
 
   const invalidate = () => void queryClient.invalidateQueries();
@@ -1561,6 +1793,13 @@ function CommunityPage({
                 <span className="pill gray" style={{ alignSelf: "center" }}>
                   <MessageCircle size={12} style={{ verticalAlign: -2 }} /> {p.comments.length} komentar
                 </span>
+                {p.authorId !== user.id && (
+                  <button type="button"
+                    onClick={() => setGiftTarget({ id: p.authorId, name: p.authorName, role: p.authorRole })}
+                    aria-label={`Kirim gift ke ${p.authorName}`}>
+                    <Gift size={15} /> Kirim Gift
+                  </button>
+                )}
                 {(p.authorId === user.id || user.role === "admin") && (
                   <button type="button" onClick={() => remove.mutate(p.id)}
                     aria-label={`Hapus posting ${p.authorName}`}>
@@ -1601,26 +1840,452 @@ function CommunityPage({
           ))}
         </div>
       )}
+      {giftTarget && (
+        <GiftModal
+          token={token}
+          recipient={giftTarget}
+          close={() => setGiftTarget(null)}
+          showToast={showToast}
+        />
+      )}
     </main>
   );
 }
 
-// ---------- pesan ----------
+// ---------- gift virtual & koin ----------
 
-function ChatPage({ token, showToast }: { token: string; showToast: (m: string) => void }) {
+type GiftKey = "kopi" | "jempol" | "bunga" | "bintang" | "buku";
+
+const GIFT_CATALOG: Array<{ key: GiftKey; name: string; cost: number; icon: ReactNode }> = [
+  { key: "kopi", name: "Kopi Hangat", cost: 5, icon: <Coffee size={22} /> },
+  { key: "jempol", name: "Jempol", cost: 5, icon: <ThumbsUp size={22} /> },
+  { key: "bunga", name: "Bunga", cost: 10, icon: <Flower2 size={22} /> },
+  { key: "bintang", name: "Bintang", cost: 20, icon: <Star size={22} /> },
+  { key: "buku", name: "Buku", cost: 30, icon: <BookOpen size={22} /> },
+];
+
+function giftMeta(key: string) {
+  return GIFT_CATALOG.find((g) => g.key === key) ?? GIFT_CATALOG[0]!;
+}
+
+function useCountdown(targetIso: string | null): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!targetIso) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [targetIso]);
+  if (!targetIso) return 0;
+  return Math.max(0, new Date(targetIso).getTime() - now);
+}
+
+function fmtCountdown(ms: number): string {
+  const totalSec = Math.ceil(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${m} mnt ${String(sec).padStart(2, "0")} dtk`;
+}
+
+function useCoinActions(token: string, showToast: (m: string) => void) {
   const queryClient = useQueryClient();
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const wallet = useQuery({
+    queryKey: ["coin-wallet", token],
+    queryFn: () => api.coinWallet({ token }),
+  });
+  const claim = useMutation({
+    mutationFn: () => api.claimCoins({ token }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries();
+      showToast(res.message);
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+  const topup = useMutation({
+    mutationFn: (packageId: number) => api.topupCoins({ token, packageId }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries();
+      showToast(
+        `Order top up ${res.coins.toLocaleString("id-ID")} koin (${rupiah(res.amount)}) dibuat. Transfer manual ke KEI, lalu tekan "Saya Sudah Membayar".`,
+      );
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+  const confirmTopup = useMutation({
+    mutationFn: (orderId: number) => api.confirmCoinTopup({ token, orderId }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries();
+      showToast(res.message);
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+  return { wallet, claim, topup, confirmTopup };
+}
+
+const COIN_TX_LABEL: Record<string, string> = {
+  klaim: "Klaim koin",
+  topup: "Top up",
+  gift_terkirim: "Gift terkirim",
+  gift_diterima: "Gift diterima",
+};
+
+function CoinWalletCard({
+  token, showToast,
+}: {
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const { wallet, claim, topup, confirmTopup } = useCoinActions(token, showToast);
+  const data = wallet.data;
+  const remaining = useCountdown(data?.canClaim ? null : (data?.nextClaimAt ?? null));
+  const canClaim = Boolean(data?.canClaim) || remaining <= 0;
+
+  return (
+    <section className="card" style={{ marginTop: 20 }} aria-label="Dompet koin saya">
+      <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
+        <div className="placement-icon" aria-hidden>
+          <Coins size={30} />
+        </div>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <h2 style={{ margin: 0, fontSize: 22 }}>Koin Saya</h2>
+          <p className="sub" style={{ margin: "6px 0 0", fontSize: 14 }}>
+            Koin dipakai untuk mengirim gift ke anggota dan mentor. Klaim{" "}
+            <b style={{ color: "var(--text)" }}>+{data?.claimAmount ?? 10} koin</b> setiap 1 jam,
+            atau top up paket koin di bawah ini.
+          </p>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <small className="sub">Saldo koin</small>
+          <div className="stat-num">
+            {(data?.balance ?? 0).toLocaleString("id-ID")} koin
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16, alignItems: "center" }}>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={!canClaim || claim.isPending || wallet.isPending}
+          onClick={() => claim.mutate()}
+          aria-label="Klaim koin per jam"
+        >
+          <Coins size={17} />
+          {claim.isPending
+            ? "Mengklaim…"
+            : canClaim
+              ? `Klaim Koin (+${data?.claimAmount ?? 10})`
+              : `Klaim lagi dalam ${fmtCountdown(remaining)}`}
+        </button>
+        {!canClaim && (
+          <small className="sub">Klaim berikutnya terbuka otomatis setelah hitung mundur selesai.</small>
+        )}
+      </div>
+
+      <h3 style={{ margin: "22px 0 8px", fontSize: 17 }}>Top Up Koin</h3>
+      <p className="sub" style={{ fontSize: 13.5, marginTop: 0 }}>
+        Pilih paket, transfer manual ke KEI, lalu konfirmasi "Saya Sudah Membayar" —
+        koin langsung masuk ke saldo.
+      </p>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        {(data?.packages ?? [])
+          .filter((pkg) => pkg.active)
+          .map((pkg) => (
+            <button
+              key={pkg.id}
+              type="button"
+              className="btn outline"
+              disabled={topup.isPending}
+              onClick={() => topup.mutate(pkg.id)}
+              aria-label={`Top up ${pkg.coins} koin seharga ${rupiah(pkg.price)}`}
+            >
+              <Coins size={16} /> {pkg.coins.toLocaleString("id-ID")} koin — {rupiah(pkg.price)}
+            </button>
+          ))}
+        {data && data.packages.filter((pkg) => pkg.active).length === 0 && (
+          <span className="sub" style={{ fontSize: 14 }}>Paket top up sedang tidak tersedia.</span>
+        )}
+      </div>
+
+      {(data?.pendingTopups ?? []).map((o) => (
+        <div
+          key={o.id}
+          style={{
+            display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginTop: 14,
+            background: "#fffaf0", border: "1px solid #f3d29a", borderRadius: 12, padding: "12px 14px",
+          }}
+        >
+          <span style={{ flex: 1, minWidth: 200, fontSize: 14 }}>
+            Top up <b>{o.coins.toLocaleString("id-ID")} koin</b> — <b>{rupiah(o.amount)}</b>{" "}
+            <span className="sub">({fmtDateTime(o.createdAt)})</span>
+          </span>
+          <button
+            type="button"
+            className="btn primary small"
+            disabled={confirmTopup.isPending}
+            onClick={() => confirmTopup.mutate(o.id)}
+            aria-label={`Konfirmasi pembayaran top up ${o.coins} koin`}
+          >
+            Saya Sudah Membayar
+          </button>
+        </div>
+      ))}
+
+      <h3 style={{ margin: "22px 0 4px", fontSize: 17 }}>Riwayat Koin</h3>
+      {wallet.isPending ? (
+        <p className="sub" style={{ fontSize: 14 }}>Memuat riwayat koin…</p>
+      ) : (data?.transactions ?? []).length === 0 ? (
+        <p className="sub" style={{ fontSize: 14 }}>
+          Belum ada riwayat. Klaim koin pertamamu di atas, yuk.
+        </p>
+      ) : (
+        <div>
+          {(data?.transactions ?? []).slice(0, 10).map((t) => (
+            <div key={t.id} className="lesson-row">
+              <span className="pill gray">{COIN_TX_LABEL[t.kind] ?? t.kind}</span>
+              <span style={{ flex: 1, minWidth: 160 }}>
+                {t.description}
+                <br />
+                <small className="sub">{fmtDateTime(t.createdAt)}</small>
+              </span>
+              {t.amount !== 0 && (
+                <b style={{ color: t.amount > 0 ? "var(--accent-dark)" : "#be123c" }}>
+                  {t.amount > 0 ? "+" : ""}
+                  {t.amount.toLocaleString("id-ID")} koin
+                </b>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function GiftModal({
+  token, recipient, close, showToast,
+}: {
+  token: string;
+  recipient: { id: number; name: string; role: string };
+  close: () => void;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const { wallet, claim, topup, confirmTopup } = useCoinActions(token, showToast);
+  const [giftKey, setGiftKey] = useState<GiftKey>("kopi");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const balance = wallet.data?.balance ?? 0;
+  const selected = giftMeta(giftKey);
+  const remaining = useCountdown(
+    wallet.data?.canClaim ? null : (wallet.data?.nextClaimAt ?? null),
+  );
+  const canClaim = Boolean(wallet.data?.canClaim) || remaining <= 0;
+  const enough = balance >= selected.cost;
+
+  const send = useMutation({
+    mutationFn: () =>
+      api.sendGift({ token, recipientId: recipient.id, giftKey, message: message.trim() }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries();
+      showToast(res.message);
+      close();
+    },
+    onError: (e) => setError(errText(e)),
+  });
+
+  return (
+    <div
+      className="modal-back"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Kirim gift ke ${recipient.name}`}
+    >
+      <div className="modal-box">
+        <div className="modal-head">
+          <h2>Kirim Gift ke {recipient.name}</h2>
+          <button type="button" className="close-btn" aria-label="Tutup kirim gift" onClick={close}>
+            <X size={19} />
+          </button>
+        </div>
+        <p className="sub" style={{ marginTop: 0 }}>
+          {roleLabel(recipient.role)} • Saldo koin kamu:{" "}
+          <b style={{ color: "var(--text)" }}>{balance.toLocaleString("id-ID")} koin</b>.
+          Gift tampil di profil penerima dan sebagai pesan gift di chat.
+        </p>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))",
+            gap: 10,
+            margin: "14px 0",
+          }}
+          role="radiogroup"
+          aria-label="Pilih gift"
+        >
+          {GIFT_CATALOG.map((g) => (
+            <button
+              key={g.key}
+              type="button"
+              role="radio"
+              aria-checked={giftKey === g.key}
+              aria-label={`Gift ${g.name}, ${g.cost} koin`}
+              onClick={() => setGiftKey(g.key)}
+              style={{
+                border: `2px solid ${giftKey === g.key ? "var(--accent)" : "var(--border)"}`,
+                background: giftKey === g.key ? "var(--mint)" : "#fff",
+                borderRadius: 14,
+                padding: "14px 8px",
+                display: "grid",
+                justifyItems: "center",
+                gap: 5,
+                color: "var(--text)",
+              }}
+            >
+              <span style={{ color: "var(--accent-dark)" }}>{g.icon}</span>
+              <b style={{ fontSize: 14 }}>{g.name}</b>
+              <small className="sub">{g.cost} koin</small>
+            </button>
+          ))}
+        </div>
+
+        <label className="flabel" htmlFor="gift-message">Pesan singkat (opsional)</label>
+        <textarea
+          id="gift-message"
+          className="field"
+          rows={2}
+          value={message}
+          {...FIELDS.sendGift.message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder={`Contoh: Terima kasih sudah membantu, ${recipient.name}!`}
+        />
+
+        {!enough && !wallet.isPending && (
+          <div className="form-error" role="alert">
+            Saldo koin tidak cukup: gift {selected.name} butuh {selected.cost} koin,
+            saldo kamu {balance.toLocaleString("id-ID")} koin. Klaim koin per jam atau
+            top up koin dulu, ya.
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn primary small"
+                disabled={!canClaim || claim.isPending}
+                onClick={() => claim.mutate()}
+                aria-label="Klaim koin per jam"
+              >
+                <Coins size={15} />
+                {canClaim
+                  ? `Klaim Koin (+${wallet.data?.claimAmount ?? 10})`
+                  : `Klaim lagi dalam ${fmtCountdown(remaining)}`}
+              </button>
+              {(wallet.data?.packages ?? [])
+                .filter((pkg) => pkg.active)
+                .map((pkg) => (
+                  <button
+                    key={pkg.id}
+                    type="button"
+                    className="btn outline small"
+                    disabled={topup.isPending}
+                    onClick={() => topup.mutate(pkg.id)}
+                    aria-label={`Top up ${pkg.coins} koin seharga ${rupiah(pkg.price)}`}
+                  >
+                    Top up {pkg.coins.toLocaleString("id-ID")} koin — {rupiah(pkg.price)}
+                  </button>
+                ))}
+            </div>
+            {(wallet.data?.pendingTopups ?? []).map((o) => (
+              <div
+                key={o.id}
+                style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}
+              >
+                <span>
+                  Top up {o.coins.toLocaleString("id-ID")} koin ({rupiah(o.amount)}) menunggu pembayaran.
+                </span>
+                <button
+                  type="button"
+                  className="btn primary small"
+                  disabled={confirmTopup.isPending}
+                  onClick={() => confirmTopup.mutate(o.id)}
+                  aria-label={`Konfirmasi pembayaran top up ${o.coins} koin`}
+                >
+                  Saya Sudah Membayar
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {error && <div className="form-error" role="alert">{error}</div>}
+
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={send.isPending || !enough}
+            onClick={() => { setError(""); send.mutate(); }}
+            aria-label={`Kirim gift ${selected.name} ke ${recipient.name} seharga ${selected.cost} koin`}
+          >
+            <Gift size={17} />
+            {send.isPending
+              ? "Mengirim…"
+              : `Kirim ${selected.name} (${selected.cost} koin)`}
+          </button>
+          <button type="button" className="btn outline" onClick={close}>
+            Batal
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- pesan antar anggota & gift ----------
+
+function ChatPage({
+  token, user, showToast, initialContactId,
+}: {
+  token: string;
+  user: User;
+  showToast: (m: string) => void;
+  initialContactId: number | null;
+}) {
+  const queryClient = useQueryClient();
+  const [selectedId, setSelectedId] = useState<number | null>(initialContactId);
   const [draft, setDraft] = useState("");
   const [chatError, setChatError] = useState("");
+  const [memberSearch, setMemberSearch] = useState("");
+  const [giftTarget, setGiftTarget] = useState<{ id: number; name: string; role: string } | null>(null);
   const inbox = useQuery({ queryKey: ["inbox", token], queryFn: () => api.inbox({ token }) });
-  const contacts = inbox.data?.contacts ?? [];
-  const selected = contacts.find((c) => c.id === selectedId) ?? null;
+  const contacts = useMemo(() => {
+    const all = [...(inbox.data?.contacts ?? [])];
+    const rank = (c: (typeof all)[number]) =>
+      c.lastAt ? 0 : c.role === "admin" || c.role === "mentor" ? 1 : 2;
+    all.sort((a, b) => {
+      if (rank(a) !== rank(b)) return rank(a) - rank(b);
+      if (a.lastAt && b.lastAt) return b.lastAt.localeCompare(a.lastAt);
+      return a.name.localeCompare(b.name);
+    });
+    const q = memberSearch.trim().toLowerCase();
+    return q
+      ? all.filter((c) =>
+          `${c.name} ${c.headline} ${c.city} ${roleLabel(c.role)}`.toLowerCase().includes(q),
+        )
+      : all;
+  }, [inbox.data, memberSearch]);
+  const selected =
+    (inbox.data?.contacts ?? []).find((c) => c.id === selectedId) ?? null;
   const thread = useQuery({
     queryKey: ["thread", token, selectedId],
     queryFn: () => api.thread({ token, userId: selectedId ?? 0 }),
     enabled: selectedId !== null,
   });
+  const myGifts = useQuery({
+    queryKey: ["gift-history", token, user.id],
+    queryFn: () => api.giftHistory({ token, userId: user.id }),
+  });
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (initialContactId) setSelectedId(initialContactId);
+  }, [initialContactId]);
   useEffect(() => {
     const el = messagesRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -1639,55 +2304,133 @@ function ChatPage({ token, showToast }: { token: string; showToast: (m: string) 
     <main className="page">
       <div className="eyebrow">Messaging</div>
       <h1 className="title">Pesan &amp; komunikasi.</h1>
-      <p className="sub">Hubungi member, mentor, atau team KEI tanpa keluar dari platform.</p>
+      <p className="sub">
+        Cari anggota berdasarkan nama, lalu mulai chat dengan anggota lain, mentor,
+        atau tim KEI. Kamu juga bisa mengirim gift memakai koin dari dalam chat.
+      </p>
+
+      <div className="searchbox" style={{ display: "flex", maxWidth: 520, marginTop: 18 }}>
+        <Search size={17} aria-hidden />
+        <input
+          aria-label="Cari anggota berdasarkan nama"
+          placeholder="Cari anggota berdasarkan nama…"
+          value={memberSearch}
+          onChange={(e) => setMemberSearch(e.target.value)}
+        />
+      </div>
+
       {inbox.isPending ? (
-        <p className="sub" style={{ marginTop: 20 }}>Memuat daftar kontak…</p>
-      ) : contacts.length === 0 ? (
+        <p className="sub" style={{ marginTop: 20 }}>Memuat daftar anggota…</p>
+      ) : (inbox.data?.contacts ?? []).length === 0 ? (
         <div className="card empty" style={{ marginTop: 20 }}>
           <b>Belum ada pengguna lain</b>
-          Pesan bisa dikirim setelah ada member atau mentor lain yang terdaftar di situs ini.
-          Ajak temanmu daftar lewat kode referral.
+          Pesan dan gift bisa dikirim setelah ada member atau mentor lain yang terdaftar
+          di situs ini. Ajak temanmu daftar lewat kode referral.
         </div>
       ) : (
         <div className="chat">
-          <div className="chat-list" aria-label="Daftar kontak">
-            {contacts.map((c) => (
-              <button key={c.id} type="button"
-                className={`chat-item${c.id === selectedId ? " sel" : ""}`}
-                onClick={() => setSelectedId(c.id)}
-                aria-label={`Chat dengan ${c.name}`}>
-                <div className="avatar" aria-hidden>{initials(c.name)}</div>
-                <span className="grow">
-                  <b>{c.name}</b> <span className="pill">{roleLabel(c.role)}</span>
-                  <span className="last">{c.lastMessage || c.headline || "Mulai percakapan"}</span>
-                </span>
-                {c.unread > 0 && <span className="badge" style={{ background: "#ef4444", color: "#fff", borderRadius: 99, padding: "1px 7px", fontSize: 10, fontWeight: 800 }}>{c.unread}</span>}
-              </button>
-            ))}
+          <div className="chat-list" aria-label="Daftar anggota dan kontak">
+            {contacts.length === 0 ? (
+              <p className="sub" style={{ padding: 16, fontSize: 14 }}>
+                Tidak ada anggota bernama “{memberSearch}”. Coba nama lain.
+              </p>
+            ) : (
+              contacts.map((c) => (
+                <button key={c.id} type="button"
+                  className={`chat-item${c.id === selectedId ? " sel" : ""}`}
+                  onClick={() => setSelectedId(c.id)}
+                  aria-label={`Chat dengan ${c.name}`}>
+                  <div className="avatar" aria-hidden>{initials(c.name)}</div>
+                  <span className="grow">
+                    <b>{c.name}</b> <span className="pill">{roleLabel(c.role)}</span>
+                    <span className="last">
+                      {c.lastMessage || c.headline || "Mulai percakapan"}
+                    </span>
+                  </span>
+                  {c.unread > 0 && <span className="badge" style={{ background: "#ef4444", color: "#fff", borderRadius: 99, padding: "1px 7px", fontSize: 10, fontWeight: 800 }}>{c.unread}</span>}
+                </button>
+              ))
+            )}
           </div>
           <div className="chat-main">
-            <div className="chat-head">{selected ? `${selected.name} — ${roleLabel(selected.role)}` : "Pilih kontak"}</div>
+            <div
+              className="chat-head"
+              style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+            >
+              <span style={{ flex: 1, minWidth: 180 }}>
+                {selected ? (
+                  <>
+                    {selected.name} — {roleLabel(selected.role)}
+                    <small className="sub" style={{ display: "block", fontWeight: 600, fontFamily: "system-ui, sans-serif" }}>
+                      {[selected.headline, selected.city].filter(Boolean).join(" • ")}
+                      {selected.giftReceivedCount > 0 &&
+                        ` • ${selected.giftReceivedCount} gift diterima`}
+                    </small>
+                  </>
+                ) : (
+                  "Pilih anggota untuk mulai chat"
+                )}
+              </span>
+              {selected && (
+                <button
+                  type="button"
+                  className="btn soft small"
+                  onClick={() =>
+                    setGiftTarget({ id: selected.id, name: selected.name, role: selected.role })
+                  }
+                  aria-label={`Kirim gift ke ${selected.name}`}
+                >
+                  <Gift size={16} /> Kirim Gift
+                </button>
+              )}
+            </div>
             <div className="messages" ref={messagesRef}>
               {!selected ? (
-                <p className="sub">Pilih nama di daftar untuk membuka percakapan.</p>
+                <p className="sub">
+                  Cari nama anggota di atas atau pilih dari daftar untuk membuka percakapan.
+                </p>
               ) : thread.isPending ? (
                 <p className="sub">Memuat percakapan…</p>
               ) : (thread.data?.messages ?? []).length === 0 ? (
                 <p className="sub">Belum ada pesan. Sapa {selected.name} duluan, yuk.</p>
               ) : (
-                (thread.data?.messages ?? []).map((m) => (
-                  <div key={m.id} className={`bubble${m.mine ? " me" : ""}`}>
-                    <span style={{ whiteSpace: "pre-wrap" }}>{m.body}</span>
-                    <small>{fmtDateTime(m.createdAt)}</small>
-                  </div>
-                ))
+                (thread.data?.messages ?? []).map((m) =>
+                  m.kind === "gift" ? (
+                    <div key={m.id} className={`bubble${m.mine ? " me" : ""}`}>
+                      <span
+                        style={{
+                          display: "flex", alignItems: "center", gap: 8, fontWeight: 800,
+                          fontFamily: "Archivo, sans-serif",
+                        }}
+                      >
+                        <span aria-hidden>{giftMeta(m.giftKey).icon}</span>
+                        Gift: {m.giftName}
+                      </span>
+                      <span style={{ display: "block", fontSize: 13, opacity: 0.85, marginTop: 3 }}>
+                        {m.mine ? `Kamu mengirim gift ke ${selected.name}` : `${selected.name} mengirim gift untukmu`}
+                        {" "}({giftMeta(m.giftKey).cost} koin)
+                      </span>
+                      {m.body && (
+                        <span style={{ display: "block", whiteSpace: "pre-wrap", marginTop: 5 }}>
+                          {m.body}
+                        </span>
+                      )}
+                      <small>{fmtDateTime(m.createdAt)}</small>
+                    </div>
+                  ) : (
+                    <div key={m.id} className={`bubble${m.mine ? " me" : ""}`}>
+                      <span style={{ whiteSpace: "pre-wrap" }}>{m.body}</span>
+                      <small>{fmtDateTime(m.createdAt)}</small>
+                    </div>
+                  ),
+                )
               )}
             </div>
             <form
               className="chat-input"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!selected) { setChatError("Pilih kontak dulu."); return; }
+                if (!selected) { setChatError("Pilih anggota dulu."); return; }
                 if (!draft.trim()) { setChatError("Tulis pesan terlebih dahulu."); return; }
                 setChatError("");
                 send.mutate();
@@ -1695,7 +2438,7 @@ function ChatPage({ token, showToast }: { token: string; showToast: (m: string) 
             >
               <input
                 aria-label="Tulis pesan"
-                placeholder={selected ? `Tulis pesan ke ${selected.name}…` : "Pilih kontak dulu"}
+                placeholder={selected ? `Tulis pesan ke ${selected.name}…` : "Pilih anggota dulu"}
                 value={draft}
                 {...FIELDS.sendMessage.body}
                 onChange={(e) => setDraft(e.target.value)}
@@ -1707,6 +2450,83 @@ function ChatPage({ token, showToast }: { token: string; showToast: (m: string) 
             {chatError && <div className="form-error" role="alert" style={{ margin: "0 12px 12px" }}>{chatError}</div>}
           </div>
         </div>
+      )}
+
+      <CoinWalletCard token={token} showToast={showToast} />
+
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
+        <section className="card" aria-label="Gift yang saya terima">
+          <h2 style={{ marginTop: 0, fontSize: 20 }}>
+            Gift yang Saya Terima
+            {myGifts.data && (
+              <span className="pill" style={{ marginLeft: 8 }}>
+                {myGifts.data.receivedCount} gift
+              </span>
+            )}
+          </h2>
+          {myGifts.isPending ? (
+            <p className="sub" style={{ fontSize: 14 }}>Memuat gift…</p>
+          ) : (myGifts.data?.received ?? []).length === 0 ? (
+            <p className="sub" style={{ fontSize: 14 }}>
+              Belum ada gift yang kamu terima. Gift dari anggota dan mentor akan tampil di sini.
+            </p>
+          ) : (
+            (myGifts.data?.received ?? []).slice(0, 10).map((g) => (
+              <div key={g.id} className="lesson-row">
+                <span style={{ color: "var(--accent-dark)" }} aria-hidden>
+                  {giftMeta(g.giftKey).icon}
+                </span>
+                <span style={{ flex: 1, minWidth: 150 }}>
+                  <b>{g.giftName}</b> dari {g.fromName} ({roleLabel(g.fromRole)})
+                  {g.message && <span style={{ display: "block" }}>“{g.message}”</span>}
+                  <small className="sub">{fmtDateTime(g.createdAt)}</small>
+                </span>
+                <span className="pill gray">{g.coinCost} koin</span>
+              </div>
+            ))
+          )}
+        </section>
+
+        <section className="card" aria-label="Gift yang saya kirim">
+          <h2 style={{ marginTop: 0, fontSize: 20 }}>
+            Gift yang Saya Kirim
+            {myGifts.data && (
+              <span className="pill" style={{ marginLeft: 8 }}>
+                {myGifts.data.sentCount} gift
+              </span>
+            )}
+          </h2>
+          {myGifts.isPending ? (
+            <p className="sub" style={{ fontSize: 14 }}>Memuat gift…</p>
+          ) : (myGifts.data?.sent ?? []).length === 0 ? (
+            <p className="sub" style={{ fontSize: 14 }}>
+              Belum ada gift yang kamu kirim. Pilih anggota atau mentor, lalu tekan Kirim Gift.
+            </p>
+          ) : (
+            (myGifts.data?.sent ?? []).slice(0, 10).map((g) => (
+              <div key={g.id} className="lesson-row">
+                <span style={{ color: "var(--accent-dark)" }} aria-hidden>
+                  {giftMeta(g.giftKey).icon}
+                </span>
+                <span style={{ flex: 1, minWidth: 150 }}>
+                  <b>{g.giftName}</b> untuk {g.toName} ({roleLabel(g.toRole)})
+                  {g.message && <span style={{ display: "block" }}>“{g.message}”</span>}
+                  <small className="sub">{fmtDateTime(g.createdAt)}</small>
+                </span>
+                <span className="pill gray">-{g.coinCost} koin</span>
+              </div>
+            ))
+          )}
+        </section>
+      </div>
+
+      {giftTarget && (
+        <GiftModal
+          token={token}
+          recipient={giftTarget}
+          close={() => setGiftTarget(null)}
+          showToast={showToast}
+        />
       )}
     </main>
   );
@@ -2393,16 +3213,17 @@ function FeedbackPage({
 // ---------- mentor ----------
 
 function MentorPage({
-  token, user, openAuth, showToast, go,
+  token, user, openAuth, showToast, onChat,
 }: {
   token: string;
   user: User | null;
   openAuth: (t: "login" | "register") => void;
   showToast: (m: string) => void;
-  go: (p: Page) => void;
+  onChat: (userId: number) => void;
 }) {
   const queryClient = useQueryClient();
   const [note, setNote] = useState("");
+  const [giftTarget, setGiftTarget] = useState<{ id: number; name: string; role: string } | null>(null);
   const data = useQuery({ queryKey: ["mentors", token], queryFn: () => api.mentors({ token }) });
   const request = useMutation({
     mutationFn: (mentorId: number) => api.requestMentor({ token, mentorId, note }),
@@ -2495,6 +3316,8 @@ function MentorPage({
                 Poin kredensial: <b>{m.credentialPoints.toLocaleString("id-ID")} poin</b>
                 <br />
                 Peserta binaan: <b>{m.menteeCount} orang</b>
+                <br />
+                Gift diterima: <b>{m.giftReceivedCount} gift</b>
               </p>
               {m.myStatus && (
                 <p style={{ margin: "10px 0 0" }}>
@@ -2512,9 +3335,14 @@ function MentorPage({
                       aria-label={`Pilih ${m.name} sebagai mentor`}>
                       Pilih Mentor
                     </button>
-                    <button type="button" className="btn outline small" onClick={() => go("chat")}
+                    <button type="button" className="btn outline small" onClick={() => onChat(m.id)}
                       aria-label={`Kirim pesan ke ${m.name}`}>
                       Kirim Pesan
+                    </button>
+                    <button type="button" className="btn soft small"
+                      onClick={() => setGiftTarget({ id: m.id, name: m.name, role: m.role })}
+                      aria-label={`Kirim gift ke ${m.name}`}>
+                      <Gift size={15} /> Kirim Gift
                     </button>
                   </>
                 ) : (
@@ -2600,6 +3428,14 @@ function MentorPage({
             </table>
           </div>
         </>
+      )}
+      {giftTarget && (
+        <GiftModal
+          token={token}
+          recipient={giftTarget}
+          close={() => setGiftTarget(null)}
+          showToast={showToast}
+        />
       )}
     </main>
   );

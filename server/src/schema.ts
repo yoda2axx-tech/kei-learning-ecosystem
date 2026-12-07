@@ -15,6 +15,8 @@ export const users = sqliteTable("users", {
   referredBy: integer("referred_by"),
   referredCode: text("referred_code").notNull().default(""),
   points: integer("points").notNull().default(0),
+  coinBalance: integer("coin_balance").notNull().default(0),
+  lastCoinClaimAt: ts("last_coin_claim_at"),
   credentialPoints: integer("credential_points").notNull().default(0),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });
@@ -99,7 +101,19 @@ export const messages = sqliteTable("messages", {
   senderId: integer("sender_id").notNull(),
   recipientId: integer("recipient_id").notNull(),
   body: text("body").notNull(),
+  kind: text("kind", { enum: ["text", "gift"] }).notNull().default("text"),
+  giftKey: text("gift_key").notNull().default(""),
   readAt: ts("read_at"),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const gifts = sqliteTable("gifts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  senderId: integer("sender_id").notNull(),
+  recipientId: integer("recipient_id").notNull(),
+  giftKey: text("gift_key").notNull(),
+  coinCost: integer("coin_cost").notNull().default(0),
+  message: text("message").notNull().default(""),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });
 
@@ -234,5 +248,36 @@ export const credentialPointEvents = sqliteTable("credential_point_events", {
   requestId: integer("request_id"),
   kind: text("kind", { enum: ["penetapan_peserta", "peserta_selesai_course"] }).notNull(),
   points: integer("points").notNull(),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const coinPackages = sqliteTable("coin_packages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  coins: integer("coins").notNull(),
+  price: integer("price").notNull(),
+  active: integer("active").notNull().default(1),
+  sort: integer("sort").notNull().default(0),
+});
+
+export const coinTopupOrders = sqliteTable("coin_topup_orders", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  coins: integer("coins").notNull(),
+  amount: integer("amount").notNull(),
+  status: text("status", { enum: ["menunggu_pembayaran", "lunas"] })
+    .notNull()
+    .default("menunggu_pembayaran"),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+  paidAt: ts("paid_at"),
+});
+
+export const coinTransactions = sqliteTable("coin_transactions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  kind: text("kind", {
+    enum: ["klaim", "topup", "gift_terkirim", "gift_diterima"],
+  }).notNull(),
+  amount: integer("amount").notNull(),
+  description: text("description").notNull().default(""),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });

@@ -44,6 +44,7 @@ const userShape = z.object({
   city: z.string(),
   referralCode: z.string(),
   points: z.number(),
+  coinBalance: z.number(),
   credentialPoints: z.number(),
   createdAt: z.string(),
 });
@@ -58,6 +59,7 @@ function pubUser(u: UserRow): z.infer<typeof userShape> {
     city: u.city,
     referralCode: u.referralCode,
     points: u.points,
+    coinBalance: u.coinBalance,
     credentialPoints: u.credentialPoints,
     createdAt: u.createdAt.toISOString(),
   };
@@ -252,6 +254,48 @@ const COURSE_SEED: Array<{
     price: null,
     lessons: [],
   },
+  {
+    slug: "spreadsheet-google-sheets",
+    title: "Spreadsheet (Google Sheets)",
+    level: "SPREADSHEET · GOOGLE SHEETS",
+    tagline: "Google Sheets • 3 tingkat (Dasar–Lanjutan) • 10 materi • Segera hadir",
+    description:
+      "Course Spreadsheet dengan platform Google Sheets: dari mengenal antarmuka dan rumus dasar, formula logika dan lookup, sampai Pivot Table, QUERY, IMPORTRANGE, kolaborasi, dan pengenalan Apps Script. Segera hadir — harga belum ditentukan, jadi course ini belum bisa dibeli.",
+    price: null,
+    lessons: [
+      "Mengenal antarmuka Google Sheets",
+      "Format cell dan tata letak data",
+      "Rumus dasar (SUM, AVERAGE, COUNT, MIN, MAX)",
+      "Filter & Sort",
+      "Formula logika (IF, AND, OR)",
+      "Lookup (VLOOKUP, XLOOKUP)",
+      "Validasi data dan Conditional Formatting",
+      "Pivot Table dan grafik",
+      "QUERY dan IMPORTRANGE",
+      "Kolaborasi, berbagi, dan pengenalan Apps Script",
+    ],
+  },
+  {
+    slug: "word-microsoft-word",
+    title: "Word (Microsoft Word)",
+    level: "WORD · MICROSOFT WORD",
+    tagline: "Microsoft Word • 3 tingkat (Dasar–Lanjutan) • 10 materi • Segera hadir",
+    description:
+      "Course Word dengan Microsoft Word: dari mengenal antarmuka, format teks, dan styles, tabel dan daftar isi otomatis, sampai Mail Merge, template form isian, Track Changes, dan mengelola dokumen panjang. Segera hadir — harga belum ditentukan, jadi course ini belum bisa dibeli.",
+    price: null,
+    lessons: [
+      "Mengenal antarmuka Microsoft Word",
+      "Format teks dan paragraf",
+      "Styles dan tema dokumen",
+      "Menyimpan dan mengekspor dokumen (PDF)",
+      "Tabel dan gambar",
+      "Header, footer, dan nomor halaman",
+      "Daftar isi otomatis dan daftar pustaka",
+      "Mail Merge (surat massal)",
+      "Template dan form isian",
+      "Kolaborasi, Track Changes, dan dokumen panjang",
+    ],
+  },
 ];
 
 const COURSE_LEVEL_VALUES = [
@@ -262,6 +306,8 @@ const COURSE_LEVEL_VALUES = [
   "LEVEL 5 · AUTOMATION",
   "TEMATIK",
   "PAKET KURSUS INTI",
+  "SPREADSHEET · GOOGLE SHEETS",
+  "WORD · MICROSOFT WORD",
 ] as const;
 
 const LIVE_SEED = [
@@ -363,8 +409,46 @@ async function syncCurriculum(db: Db): Promise<void> {
   await db.insert(schema.appMeta).values({ key: "curriculum_2027", value: "1" });
 }
 
+// Penambahan satu kali jalur Spreadsheet & Word ke katalog yang sudah ada
+// (sinkronisasi kurikulum 2027 di atas sudah berjalan di database lama).
+// Hanya menyisipkan course yang belum ada; penanda app_meta mencegah course
+// yang kemudian diedit/dihapus admin dihidupkan lagi. Reset ke Default tetap
+// memulihkan keduanya karena keduanya bagian dari COURSE_SEED.
+async function syncSpreadsheetWordTracks(db: Db): Promise<void> {
+  const meta = await db
+    .select()
+    .from(schema.appMeta)
+    .where(eq(schema.appMeta.key, "learning_tracks_spreadsheet_word"))
+    .limit(1);
+  if (meta.length > 0) return;
+  const existing = await db.select().from(schema.courses);
+  for (const [i, c] of COURSE_SEED.entries()) {
+    if (c.slug !== "spreadsheet-google-sheets" && c.slug !== "word-microsoft-word") continue;
+    if (existing.some((e) => e.slug === c.slug)) continue;
+    const inserted = await db
+      .insert(schema.courses)
+      .values({
+        slug: c.slug,
+        title: c.title,
+        level: c.level,
+        tagline: c.tagline,
+        description: c.description,
+        price: c.price,
+        sort: i,
+      })
+      .returning({ id: schema.courses.id });
+    const courseId = inserted[0]?.id;
+    if (courseId) await replaceLessons(db, courseId, c.lessons);
+  }
+  await db
+    .insert(schema.appMeta)
+    .values({ key: "learning_tracks_spreadsheet_word", value: "1" });
+}
+
 async function seedCatalog(db: Db): Promise<void> {
   await syncCurriculum(db);
+  await syncSpreadsheetWordTracks(db);
+  await ensureCoinPackages(db);
   const v = await db.select({ id: schema.vouchers.id }).from(schema.vouchers).limit(1);
   if (v.length === 0) {
     await db.insert(schema.vouchers).values({
@@ -722,6 +806,49 @@ const STRATEGY = {
     ["Retensi Pelanggan Digital", "CRM, alumni follow-up, loyalty, referral & personalized offer."],
   ].map(([name, impl]) => ({ name: name ?? "", impl: impl ?? "" })),
 };
+
+// ---------- gift virtual & koin ----------
+// Gift dibayar dengan koin pengirim. Koin didapat dari klaim per jam
+// (+10 koin, 1x per jam) atau top up paket koin (transfer manual).
+const GIFT_CATALOG = [
+  { key: "kopi", name: "Kopi Hangat", cost: 5 },
+  { key: "jempol", name: "Jempol", cost: 5 },
+  { key: "bunga", name: "Bunga", cost: 10 },
+  { key: "bintang", name: "Bintang", cost: 20 },
+  { key: "buku", name: "Buku", cost: 30 },
+] as const;
+const COIN_CLAIM_AMOUNT = 10;
+const COIN_CLAIM_INTERVAL_MS = 60 * 60 * 1000;
+const DEFAULT_COIN_PACKAGES = [
+  { coins: 100, price: 10000 },
+  { coins: 500, price: 45000 },
+  { coins: 1000, price: 80000 },
+];
+const giftCost = (key: string) => GIFT_CATALOG.find((g) => g.key === key)?.cost ?? 0;
+const coinNextClaimAt = (u: UserRow) =>
+  u.lastCoinClaimAt
+    ? new Date(u.lastCoinClaimAt.getTime() + COIN_CLAIM_INTERVAL_MS)
+    : null;
+
+async function ensureCoinPackages(db: Db): Promise<void> {
+  const meta = await db
+    .select()
+    .from(schema.appMeta)
+    .where(eq(schema.appMeta.key, "coin_packages_seeded"))
+    .limit(1);
+  if (meta.length > 0) return;
+  const existing = await db.select({ id: schema.coinPackages.id }).from(schema.coinPackages).limit(1);
+  if (existing.length === 0) {
+    for (const [i, pkg] of DEFAULT_COIN_PACKAGES.entries()) {
+      await db.insert(schema.coinPackages).values({ ...pkg, active: 1, sort: i });
+    }
+  }
+  await db.insert(schema.appMeta).values({ key: "coin_packages_seeded", value: "1" });
+}
+const GIFT_KEYS = GIFT_CATALOG.map((g) => g.key) as unknown as readonly [
+  "kopi", "jempol", "bunga", "bintang", "buku",
+];
+const giftName = (key: string) => GIFT_CATALOG.find((g) => g.key === key)?.name ?? "Gift";
 
 const tokenField = z.string().max(200).default("");
 const okResponse = z.object({ ok: z.literal(true) });
@@ -1292,7 +1419,7 @@ export const Actions = {
         .limit(1);
       const course = courseRows[0];
       if (!course) throw new Error("Kursus tidak ditemukan.");
-      if (course.price === null) throw new Error("Kursus ini belum dibuka (coming soon).");
+      if (course.price === null) throw new Error("Kursus ini segera hadir dan belum bisa dibeli.");
       const enrolled = await db
         .select({ id: schema.enrollments.id })
         .from(schema.enrollments)
@@ -1639,7 +1766,7 @@ export const Actions = {
   }),
 
   inbox: defineAction({
-    description: "Daftar pengguna lain untuk berkirim pesan, dengan pesan terakhir dan jumlah belum dibaca.",
+    description: "Daftar anggota, mentor, dan tim KEI untuk berkirim pesan dan gift, dengan pesan terakhir dan jumlah belum dibaca.",
     request: z.object({ token: tokenField }),
     response: z.object({
       contacts: z.array(
@@ -1648,9 +1775,11 @@ export const Actions = {
           name: z.string(),
           role: z.string(),
           headline: z.string(),
+          city: z.string(),
           lastMessage: z.string(),
           lastAt: z.string().nullable(),
           unread: z.number(),
+          giftReceivedCount: z.number(),
         }),
       ),
     }),
@@ -1668,6 +1797,7 @@ export const Actions = {
         .where(or(eq(schema.messages.senderId, user.id), eq(schema.messages.recipientId, user.id)))
         .orderBy(desc(schema.messages.id))
         .limit(300);
+      const giftRows = await db.select().from(schema.gifts);
       return {
         contacts: others.map((o) => {
           const thread = msgs.filter((m) => m.senderId === o.id || m.recipientId === o.id);
@@ -1677,9 +1807,15 @@ export const Actions = {
             name: o.name,
             role: o.role,
             headline: o.headline,
-            lastMessage: last?.body ?? "",
+            city: o.city,
+            lastMessage: last
+              ? last.kind === "gift"
+                ? `Gift: ${giftName(last.giftKey)}${last.body ? ` — ${last.body}` : ""}`
+                : last.body
+              : "",
             lastAt: last ? last.createdAt.toISOString() : null,
             unread: thread.filter((m) => m.recipientId === user.id && !m.readAt).length,
+            giftReceivedCount: giftRows.filter((g) => g.recipientId === o.id).length,
           };
         }),
       };
@@ -1695,6 +1831,9 @@ export const Actions = {
           id: z.number(),
           mine: z.boolean(),
           body: z.string(),
+          kind: z.string(),
+          giftKey: z.string(),
+          giftName: z.string(),
           createdAt: z.string(),
         }),
       ),
@@ -1724,6 +1863,9 @@ export const Actions = {
           id: m.id,
           mine: m.senderId === user.id,
           body: m.body,
+          kind: m.kind,
+          giftKey: m.giftKey,
+          giftName: m.kind === "gift" ? giftName(m.giftKey) : "",
           createdAt: m.createdAt.toISOString(),
         })),
       };
@@ -1749,6 +1891,415 @@ export const Actions = {
         recipientId: args.userId,
         body: args.body,
       });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  sendGift: defineAction({
+    description:
+      "Mengirim gift virtual berbayar koin (Kopi Hangat 5, Jempol 5, Bunga 10, Bintang 20, Buku 30 koin) ke anggota atau mentor lain; saldo koin pengirim berkurang dan gift tampil sebagai pesan di chat penerima.",
+    request: z.object({
+      token: tokenField,
+      recipientId: z.number().int().positive(),
+      giftKey: z.enum(GIFT_KEYS),
+      message: z.string().trim().max(200).default(""),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      if (args.recipientId === user.id)
+        throw new Error("Tidak bisa mengirim gift ke diri sendiri.");
+      const targetRows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.recipientId))
+        .limit(1);
+      const target = targetRows[0];
+      if (!target) throw new Error("Pengguna tujuan tidak ditemukan.");
+      const cost = giftCost(args.giftKey);
+      if (user.coinBalance < cost)
+        throw new Error(
+          `Saldo koin tidak cukup: gift ${giftName(args.giftKey)} butuh ${cost} koin, saldo kamu ${user.coinBalance} koin. Klaim koin per jam atau top up koin dulu, ya.`,
+        );
+      await db
+        .update(schema.users)
+        .set({ coinBalance: user.coinBalance - cost })
+        .where(eq(schema.users.id, user.id));
+      await db.insert(schema.gifts).values({
+        senderId: user.id,
+        recipientId: target.id,
+        giftKey: args.giftKey,
+        coinCost: cost,
+        message: args.message,
+      });
+      await db.insert(schema.coinTransactions).values([
+        {
+          userId: user.id,
+          kind: "gift_terkirim" as const,
+          amount: -cost,
+          description: `Gift ${giftName(args.giftKey)} untuk ${target.name}`,
+        },
+        {
+          userId: target.id,
+          kind: "gift_diterima" as const,
+          amount: 0,
+          description: `Gift ${giftName(args.giftKey)} (${cost} koin) dari ${user.name}`,
+        },
+      ]);
+      await db.insert(schema.messages).values({
+        senderId: user.id,
+        recipientId: target.id,
+        body: args.message,
+        kind: "gift",
+        giftKey: args.giftKey,
+      });
+      ctx.invalidateQueries();
+      return {
+        message: `Gift ${giftName(args.giftKey)} terkirim ke ${target.name} (-${cost} koin).`,
+      };
+    },
+  }),
+
+  giftHistory: defineAction({
+    description:
+      "Riwayat gift yang diterima seorang pengguna (tampil di profilnya) dan, untuk akun sendiri, gift yang pernah dikirim.",
+    request: z.object({
+      token: tokenField,
+      userId: z.number().int().positive(),
+    }),
+    response: z.object({
+      received: z.array(
+        z.object({
+          id: z.number(),
+          giftKey: z.string(),
+          giftName: z.string(),
+          coinCost: z.number(),
+          message: z.string(),
+          fromName: z.string(),
+          fromRole: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+      sent: z.array(
+        z.object({
+          id: z.number(),
+          giftKey: z.string(),
+          giftName: z.string(),
+          coinCost: z.number(),
+          message: z.string(),
+          toName: z.string(),
+          toRole: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+      receivedCount: z.number(),
+      sentCount: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const allUsers = await db.select().from(schema.users);
+      const byId = new Map(allUsers.map((u) => [u.id, u]));
+      const receivedRows = await db
+        .select()
+        .from(schema.gifts)
+        .where(eq(schema.gifts.recipientId, args.userId))
+        .orderBy(desc(schema.gifts.id))
+        .limit(50);
+      const sentRows =
+        args.userId === user.id
+          ? await db
+              .select()
+              .from(schema.gifts)
+              .where(eq(schema.gifts.senderId, user.id))
+              .orderBy(desc(schema.gifts.id))
+              .limit(50)
+          : [];
+      const receivedTotal = await db
+        .select({ id: schema.gifts.id })
+        .from(schema.gifts)
+        .where(eq(schema.gifts.recipientId, args.userId));
+      const sentTotal =
+        args.userId === user.id
+          ? await db
+              .select({ id: schema.gifts.id })
+              .from(schema.gifts)
+              .where(eq(schema.gifts.senderId, user.id))
+          : [];
+      return {
+        received: receivedRows.map((g) => ({
+          id: g.id,
+          giftKey: g.giftKey,
+          giftName: giftName(g.giftKey),
+          coinCost: g.coinCost,
+          message: g.message,
+          fromName: byId.get(g.senderId)?.name ?? "Member KEI",
+          fromRole: byId.get(g.senderId)?.role ?? "member",
+          createdAt: g.createdAt.toISOString(),
+        })),
+        sent: sentRows.map((g) => ({
+          id: g.id,
+          giftKey: g.giftKey,
+          giftName: giftName(g.giftKey),
+          coinCost: g.coinCost,
+          message: g.message,
+          toName: byId.get(g.recipientId)?.name ?? "Member KEI",
+          toRole: byId.get(g.recipientId)?.role ?? "member",
+          createdAt: g.createdAt.toISOString(),
+        })),
+        receivedCount: receivedTotal.length,
+        sentCount: sentTotal.length,
+      };
+    },
+  }),
+
+  coinWallet: defineAction({
+    description:
+      "Dompet koin pengguna: saldo, jadwal klaim berikutnya, paket top up, order top up menunggu pembayaran, dan riwayat koin.",
+    request: z.object({ token: tokenField }),
+    response: z.object({
+      balance: z.number(),
+      claimAmount: z.number(),
+      nextClaimAt: z.string().nullable(),
+      canClaim: z.boolean(),
+      packages: z.array(
+        z.object({
+          id: z.number(),
+          coins: z.number(),
+          price: z.number(),
+          active: z.boolean(),
+        }),
+      ),
+      pendingTopups: z.array(
+        z.object({
+          id: z.number(),
+          coins: z.number(),
+          amount: z.number(),
+          createdAt: z.string(),
+        }),
+      ),
+      transactions: z.array(
+        z.object({
+          id: z.number(),
+          kind: z.string(),
+          amount: z.number(),
+          description: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await seedCatalog(db);
+      const user = await requireUser(db, args.token);
+      const next = coinNextClaimAt(user);
+      const packageRows = await db
+        .select()
+        .from(schema.coinPackages)
+        .orderBy(asc(schema.coinPackages.sort), asc(schema.coinPackages.id));
+      const topupRows = await db
+        .select()
+        .from(schema.coinTopupOrders)
+        .where(
+          and(
+            eq(schema.coinTopupOrders.userId, user.id),
+            eq(schema.coinTopupOrders.status, "menunggu_pembayaran"),
+          ),
+        )
+        .orderBy(desc(schema.coinTopupOrders.id));
+      const txRows = await db
+        .select()
+        .from(schema.coinTransactions)
+        .where(eq(schema.coinTransactions.userId, user.id))
+        .orderBy(desc(schema.coinTransactions.id))
+        .limit(50);
+      return {
+        balance: user.coinBalance,
+        claimAmount: COIN_CLAIM_AMOUNT,
+        nextClaimAt: next ? next.toISOString() : null,
+        canClaim: !next || next.getTime() <= Date.now(),
+        packages: packageRows.map((pkg) => ({
+          id: pkg.id,
+          coins: pkg.coins,
+          price: pkg.price,
+          active: pkg.active === 1,
+        })),
+        pendingTopups: topupRows.map((o) => ({
+          id: o.id,
+          coins: o.coins,
+          amount: o.amount,
+          createdAt: o.createdAt.toISOString(),
+        })),
+        transactions: txRows.map((t) => ({
+          id: t.id,
+          kind: t.kind,
+          amount: t.amount,
+          description: t.description,
+          createdAt: t.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  claimCoins: defineAction({
+    description: "Klaim +10 koin, bisa dilakukan 1 kali setiap 1 jam.",
+    request: z.object({ token: tokenField }),
+    response: z.object({
+      balance: z.number(),
+      claimed: z.number(),
+      nextClaimAt: z.string(),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const now = new Date();
+      const next = coinNextClaimAt(user);
+      if (next && next.getTime() > now.getTime()) {
+        const minutes = Math.ceil((next.getTime() - now.getTime()) / 60000);
+        throw new Error(
+          `Koin sudah diklaim. Klaim berikutnya bisa dilakukan dalam ${minutes} menit lagi.`,
+        );
+      }
+      const balance = user.coinBalance + COIN_CLAIM_AMOUNT;
+      await db
+        .update(schema.users)
+        .set({ coinBalance: balance, lastCoinClaimAt: now })
+        .where(eq(schema.users.id, user.id));
+      await db.insert(schema.coinTransactions).values({
+        userId: user.id,
+        kind: "klaim",
+        amount: COIN_CLAIM_AMOUNT,
+        description: "Klaim koin per jam",
+      });
+      ctx.invalidateQueries();
+      return {
+        balance,
+        claimed: COIN_CLAIM_AMOUNT,
+        nextClaimAt: new Date(now.getTime() + COIN_CLAIM_INTERVAL_MS).toISOString(),
+        message: `Berhasil klaim +${COIN_CLAIM_AMOUNT} koin. Saldo kamu sekarang ${balance} koin.`,
+      };
+    },
+  }),
+
+  topupCoins: defineAction({
+    description:
+      "Membuat order top up koin dari paket yang dipilih; pembayaran transfer manual lalu dikonfirmasi pengguna.",
+    request: z.object({
+      token: tokenField,
+      packageId: z.number().int().positive(),
+    }),
+    response: z.object({
+      orderId: z.number(),
+      coins: z.number(),
+      amount: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await seedCatalog(db);
+      const user = await requireUser(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.coinPackages)
+        .where(eq(schema.coinPackages.id, args.packageId))
+        .limit(1);
+      const pkg = rows[0];
+      if (!pkg || pkg.active !== 1) throw new Error("Paket top up tidak tersedia.");
+      const inserted = await db
+        .insert(schema.coinTopupOrders)
+        .values({ userId: user.id, coins: pkg.coins, amount: pkg.price })
+        .returning({ id: schema.coinTopupOrders.id });
+      const orderId = inserted[0]?.id;
+      if (!orderId) throw new Error("Top up gagal dibuat, coba lagi.");
+      ctx.invalidateQueries();
+      return { orderId, coins: pkg.coins, amount: pkg.price };
+    },
+  }),
+
+  confirmCoinTopup: defineAction({
+    description:
+      "Mengonfirmasi pembayaran manual top up koin dan menambahkan koin ke saldo pengguna.",
+    request: z.object({ token: tokenField, orderId: z.number().int().positive() }),
+    response: z.object({ balance: z.number(), message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.coinTopupOrders)
+        .where(eq(schema.coinTopupOrders.id, args.orderId))
+        .limit(1);
+      const order = rows[0];
+      if (!order || order.userId !== user.id) throw new Error("Order top up tidak ditemukan.");
+      if (order.status === "lunas")
+        return { balance: user.coinBalance, message: "Top up ini sudah lunas sebelumnya." };
+      const balance = user.coinBalance + order.coins;
+      await db
+        .update(schema.coinTopupOrders)
+        .set({ status: "lunas", paidAt: new Date() })
+        .where(eq(schema.coinTopupOrders.id, order.id));
+      await db
+        .update(schema.users)
+        .set({ coinBalance: balance })
+        .where(eq(schema.users.id, user.id));
+      await db.insert(schema.coinTransactions).values({
+        userId: user.id,
+        kind: "topup",
+        amount: order.coins,
+        description: `Top up ${order.coins.toLocaleString("id-ID")} koin`,
+      });
+      ctx.invalidateQueries();
+      return {
+        balance,
+        message: `Top up berhasil: +${order.coins.toLocaleString("id-ID")} koin. Saldo kamu sekarang ${balance.toLocaleString("id-ID")} koin.`,
+      };
+    },
+  }),
+
+  saveCoinPackage: defineAction({
+    description: "Admin menambah atau mengubah paket top up koin (jumlah koin, harga, aktif/tidak).",
+    request: z.object({
+      token: tokenField,
+      packageId: z.number().int().positive().nullable().default(null),
+      coins: z.number().int().min(1, "Jumlah koin minimal 1.").max(1000000),
+      price: z.number().int().min(0).max(100000000),
+      active: z.boolean().default(true),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await ensureCoinPackages(db);
+      if (args.packageId) {
+        await db
+          .update(schema.coinPackages)
+          .set({ coins: args.coins, price: args.price, active: args.active ? 1 : 0 })
+          .where(eq(schema.coinPackages.id, args.packageId));
+      } else {
+        const all = await db.select({ sort: schema.coinPackages.sort }).from(schema.coinPackages);
+        const sort = all.length > 0 ? Math.max(...all.map((x) => x.sort)) + 1 : 0;
+        await db.insert(schema.coinPackages).values({
+          coins: args.coins,
+          price: args.price,
+          active: args.active ? 1 : 0,
+          sort,
+        });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteCoinPackage: defineAction({
+    description: "Admin menghapus paket top up koin.",
+    request: z.object({ token: tokenField, packageId: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await db.delete(schema.coinPackages).where(eq(schema.coinPackages.id, args.packageId));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2071,6 +2622,7 @@ export const Actions = {
           isExample: z.boolean(),
           credentialPoints: z.number(),
           menteeCount: z.number(),
+          giftReceivedCount: z.number(),
           myStatus: z.string(),
         }),
       ),
@@ -2110,6 +2662,7 @@ export const Actions = {
         .orderBy(desc(schema.mentorRequests.id));
       const allUsers = await db.select().from(schema.users);
       const userById = new Map(allUsers.map((u) => [u.id, u]));
+      const giftRows = await db.select().from(schema.gifts);
       const normalizeStatus = (status: string) =>
         status === "Terkirim" ? MENTOR_STATUS.waiting : status;
       const myReqs = user ? allRequests.filter((r) => r.userId === user.id) : [];
@@ -2130,6 +2683,7 @@ export const Actions = {
           menteeCount: allRequests.filter(
             (r) => r.mentorId === m.id && r.status === MENTOR_STATUS.assigned,
           ).length,
+          giftReceivedCount: giftRows.filter((g) => g.recipientId === m.id).length,
           myStatus: normalizeStatus(
             myReqs.find((r) => r.mentorId === m.id)?.status ?? "",
           ),
@@ -2794,7 +3348,7 @@ export const Actions = {
 
   resetCourses: defineAction({
     description:
-      "Admin mengembalikan katalog Learning ke kurikulum bawaan KEI: Level 1–5, Paket Level 1–4, dan tematik (kursus tambahan dihapus, editan dipulihkan).",
+      "Admin mengembalikan katalog Learning ke katalog bawaan KEI: jalur Excel (Level 1–5, Paket Level 1–4, tematik), Spreadsheet, dan Word (kursus tambahan dihapus, editan dipulihkan).",
     request: z.object({ token: tokenField }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
