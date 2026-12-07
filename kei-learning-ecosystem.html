@@ -36,9 +36,10 @@ button{cursor:pointer;min-height:36px}
 .downloadBox .btn{width:100%}
 .content{margin-left:248px;width:calc(100% - 248px);min-width:0}
 .topbar{min-height:70px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 32px;position:sticky;top:0;z-index:30}
-.menuBtn{display:none;border:1px solid var(--line);background:#fff;border-radius:10px;width:42px;height:42px;font-size:19px;flex:none}
+.menuBtn{display:none;align-items:center;gap:8px;border:0;background:var(--dark);color:#fff;border-radius:10px;min-height:44px;padding:10px 14px;font-size:15px;font-weight:800;flex:none;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.menuBtn:active{background:#1b4230}
+.sideClose{display:none;align-self:flex-end;border:0;background:#1b4230;color:#fff;border-radius:9px;width:38px;height:38px;font-size:18px;flex:none}
 .mobileOnly{display:none}
-.mobileNav{background:var(--dark);color:#fff;border:0;border-radius:10px;padding:10px 8px;font-weight:800;max-width:128px}
 .mobileDl{border:0;background:var(--lime);color:var(--dark);border-radius:10px;width:42px;height:42px;font-size:17px;font-weight:900;flex:none}
 .searchWrap{flex:1;max-width:420px;min-width:0}
 .search{width:100%;background:#f4f7f4;border:1px solid var(--line);padding:11px 14px;border-radius:11px;color:var(--text)}
@@ -53,7 +54,7 @@ button{cursor:pointer;min-height:36px}
 .page{display:none;padding:32px;max-width:1320px;margin:auto}
 .page.active{display:block;animation:fade .25s ease}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.page.active{animation:none}html{scroll-behavior:auto}}
+@media (prefers-reduced-motion:reduce){.page.active{animation:none}html{scroll-behavior:auto}.sidebar.open{animation:none}}
 .eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:1.4px;color:var(--green2);font-weight:900}
 .title{font-size:36px;letter-spacing:-1.2px;margin:8px 0;line-height:1.12}
 .sub{color:var(--muted);line-height:1.6}
@@ -178,11 +179,15 @@ textarea.field{min-height:140px;resize:vertical}
   .hero{grid-template-columns:1fr}
 }
 @media(max-width:820px){
-  .sidebar{display:none}
-  .scrim{display:none}
+  .sidebar{display:none;width:min(300px,86vw);z-index:60}
+  .sidebar.open{display:flex;box-shadow:18px 0 44px rgba(11,33,21,.35);animation:drawerIn .25s ease}
+  @keyframes drawerIn{from{transform:translateX(-100%)}to{transform:none}}
+  .sideClose{display:block}
+  .scrim{display:none;position:fixed;inset:0;background:rgba(11,33,21,.55);z-index:55}
+  .scrim.show{display:block}
   .mobileOnly{display:block}
   .content{margin-left:0;width:100%}
-  .menuBtn{display:none}
+  .menuBtn{display:inline-flex}
   .topbar{padding:10px 16px;flex-wrap:wrap}
   .searchWrap{order:5;flex-basis:100%;max-width:none}
   .user{margin-left:auto}
@@ -219,6 +224,7 @@ textarea.field{min-height:140px;resize:vertical}
 <div class="app">
 
 <aside class="sidebar" id="sidebar" aria-label="Navigasi utama">
+  <button class="sideClose" onclick="toggleSidebar(false)" aria-label="Tutup menu">×</button>
   <div class="brand">KEI<span>.</span></div>
   <div class="brandSub">Komunitas Excel Indonesia <br>Learning Ecosystem</div>
   <nav class="nav" id="mainNav">
@@ -250,20 +256,7 @@ textarea.field{min-height:140px;resize:vertical}
 
 <section class="content">
 <header class="topbar">
-  <select class="mobileOnly mobileNav" id="mobileNav" aria-label="Menu navigasi" onchange="go(this.value)">
-    <option value="home">☰ Beranda</option>
-    <option value="learning">Learning</option>
-    <option value="community">Community</option>
-    <option value="chat">Pesan</option>
-    <option value="live">Live Class</option>
-    <option value="voucher">Voucher &amp; Reward</option>
-    <option value="referral">Referral</option>
-    <option value="cert">Certification</option>
-    <option value="feedback">Feedback KEI</option>
-    <option value="mentor">Mentor Pool</option>
-    <option value="corporate">Corporate</option>
-    <option value="swot">KEI Strategy</option>
-  </select>
+  <button type="button" class="menuBtn" id="menuBtn" aria-label="Buka menu navigasi" aria-controls="sidebar" aria-expanded="false" onclick="toggleSidebar(true)"><span aria-hidden="true">☰</span><span id="menuLabel">Beranda</span></button>
   <div class="searchWrap">
     <input class="search" id="searchInput" type="search" placeholder="⌕  Cari kelas, mentor, komunitas…" aria-label="Cari kelas">
   </div>
@@ -634,14 +627,17 @@ function go(id,el){
   document.querySelectorAll(".nav button").forEach(function(b){b.classList.remove("active")});
   var btn=el||document.querySelector('[data-page="'+id+'"]');
   if(btn)btn.classList.add("active");
-  var mn=document.getElementById("mobileNav");
-  if(mn)mn.value=id;
+  var labels={home:"Beranda",learning:"Learning",community:"Community",chat:"Pesan",live:"Live Class",voucher:"Voucher & Reward",referral:"Referral",cert:"Certification",feedback:"Feedback KEI",mentor:"Mentor Pool",corporate:"Corporate",swot:"KEI Strategy"};
+  var ml=document.getElementById("menuLabel");
+  if(ml&&labels[id])ml.textContent=labels[id];
   toggleSidebar(false);
   window.scrollTo(0,0);
 }
 function toggleSidebar(open){
   document.getElementById("sidebar").classList.toggle("open",open);
   document.getElementById("scrim").classList.toggle("show",open);
+  var mb=document.getElementById("menuBtn");
+  if(mb)mb.setAttribute("aria-expanded",open?"true":"false");
 }
 var toastTimer=null;
 function toast(t){
@@ -803,6 +799,8 @@ function downloadCode(){
   clone.querySelectorAll(".page").forEach(function(p){p.classList.toggle("active",p.id==="home")});
   clone.querySelectorAll(".nav button").forEach(function(b){b.classList.toggle("active",b.getAttribute("data-page")==="home")});
   clone.querySelectorAll(".show,.open").forEach(function(el){el.classList.remove("show","open")});
+  var cml=clone.querySelector("#menuLabel");if(cml)cml.textContent="Beranda";
+  var cmb=clone.querySelector("#menuBtn");if(cmb)cmb.setAttribute("aria-expanded","false");
   clone.querySelectorAll("input,textarea").forEach(function(el){el.removeAttribute("value");if(el.tagName==="TEXTAREA")el.textContent=""});
   var html="<!DOCTYPE html>\n"+clone.outerHTML;
   var blob=new Blob([html],{type:"text/html;charset=utf-8"});
