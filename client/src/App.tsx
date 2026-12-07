@@ -155,10 +155,25 @@ export function App() {
   const [token, setToken] = useState<string>(() => localStorage.getItem("kei-token") ?? "");
   const [authOpen, setAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
-  // Pengunjung yang menekan "Bagikan Testimonimu" diarahkan login dulu,
-  // lalu dikembalikan ke form testimoni setelah berhasil masuk.
-  const [returnToTestimonial, setReturnToTestimonial] = useState(false);
+  // Pengunjung yang menekan "Bagikan Testimonimu" atau kartu Placement Test
+  // di Beranda diarahkan login dulu, lalu dikembalikan ke titik awalnya
+  // setelah berhasil masuk.
+  const [authIntent, setAuthIntent] = useState<"testimonial" | "placement" | null>(null);
   const [testimonialFocusSignal, setTestimonialFocusSignal] = useState(0);
+  const [placementFocusSignal, setPlacementFocusSignal] = useState(0);
+  const [placementStartSignal, setPlacementStartSignal] = useState(0);
+  // Pop-up Placement Test saat pertama kali membuka website: hanya sekali
+  // per pengunjung. Penanda disimpan saat pop-up ditutup atau tes dimulai.
+  const [placementPopupOpen, setPlacementPopupOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("kei-placement-popup-seen") !== "1";
+    } catch {
+      return true;
+    }
+  });
+  const placementPopupStartRef = useRef<HTMLButtonElement | null>(null);
+  // Course rekomendasi Placement Test yang dibuka dari Beranda di Learning.
+  const [learningCourseId, setLearningCourseId] = useState<number | null>(null);
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
   const [chatTargetId, setChatTargetId] = useState<number | null>(null);
@@ -201,12 +216,62 @@ export function App() {
     go("admin");
   };
 
-  const openAuth = (tab: "login" | "register", forTestimonial = false) => {
+  const openAuth = (tab: "login" | "register", intent: "testimonial" | "placement" | null = null) => {
     setAuthTab(tab);
-    setReturnToTestimonial(forTestimonial);
+    setAuthIntent(intent);
     setAuthOpen(true);
     setDrawer(false);
   };
+
+  const goLearningCourse = (courseId: number) => {
+    setLearningCourseId(courseId);
+    go("learning");
+  };
+
+  const markPlacementPopupSeen = () => {
+    try {
+      localStorage.setItem("kei-placement-popup-seen", "1");
+    } catch {
+      // Penyimpanan tidak tersedia: pop-up tetap ditutup untuk kunjungan ini.
+    }
+  };
+
+  const closePlacementPopup = () => {
+    markPlacementPopupSeen();
+    setPlacementPopupOpen(false);
+  };
+
+  const startPlacementFromPopup = () => {
+    markPlacementPopupSeen();
+    setPlacementPopupOpen(false);
+    setPage("home");
+    setDrawer(false);
+    if (!user) {
+      // Alur yang sama: login dulu, lalu kembali ke kartu Placement Test
+      // di Beranda untuk membuka kunci lewat WhatsApp dan mengerjakan tes.
+      openAuth("login", "placement");
+    } else {
+      setPlacementFocusSignal((s) => s + 1);
+      setPlacementStartSignal((s) => s + 1);
+    }
+  };
+
+  // Pop-up pertama: fokus ke tombol utama, Esc menutup, latar tidak bergulir.
+  useEffect(() => {
+    if (!placementPopupOpen) return;
+    placementPopupStartRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePlacementPopup();
+    };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placementPopupOpen]);
 
   const onAuthed = (newToken: string, name: string) => {
     localStorage.setItem("kei-token", newToken);
@@ -214,11 +279,17 @@ export function App() {
     setAuthOpen(false);
     void queryClient.invalidateQueries();
     showToast(`Selamat datang, ${name}! Kamu sudah masuk.`);
-    if (returnToTestimonial) {
-      setReturnToTestimonial(false);
+    if (authIntent === "testimonial") {
+      setAuthIntent(null);
       setPage("home");
       setDrawer(false);
       setTestimonialFocusSignal((s) => s + 1);
+    } else if (authIntent === "placement") {
+      setAuthIntent(null);
+      setPage("home");
+      setDrawer(false);
+      setPlacementFocusSignal((s) => s + 1);
+      setPlacementStartSignal((s) => s + 1);
     }
   };
 
@@ -406,11 +477,22 @@ export function App() {
             token={token}
             showToast={showToast}
             testimonialFocusSignal={testimonialFocusSignal}
+            placementFocusSignal={placementFocusSignal}
+            placementStartSignal={placementStartSignal}
             onOpenBirthdays={goAdminBirthdays}
+            onOpenLearningCourse={goLearningCourse}
           />
         )}
         {page === "learning" && (
-          <LearningPage token={token} user={user} openAuth={openAuth} search={search} showToast={showToast} />
+          <LearningPage
+            token={token}
+            user={user}
+            openAuth={openAuth}
+            search={search}
+            showToast={showToast}
+            initialCourseId={learningCourseId}
+            onInitialCourseConsumed={() => setLearningCourseId(null)}
+          />
         )}
         {LOCKED.includes(page) && !user && (
           <main className="page">
@@ -485,19 +567,89 @@ export function App() {
         )}
       </section>
 
+      {placementPopupOpen && (
+        <div
+          className="placement-popup-back"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="placement-popup-title"
+          onClick={closePlacementPopup}
+        >
+          <div className="placement-popup" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="close-btn placement-popup-close"
+              aria-label="Tutup pop-up Placement Test"
+              onClick={closePlacementPopup}
+            >
+              <X size={19} />
+            </button>
+            <div className="placement-icon placement-popup-icon" aria-hidden>
+              <ClipboardCheck size={34} />
+            </div>
+            <div
+              style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "center", marginTop: 16 }}
+              aria-hidden
+            >
+              <span className="pill">PLACEMENT TEST</span>
+              <span className="pill">10 SOAL</span>
+              <span className="pill">GRATIS • {rupiah(0)}</span>
+            </div>
+            <h2 id="placement-popup-title" className="placement-popup-title">
+              Cek Level Excel Kamu — Gratis
+            </h2>
+            <p className="sub placement-popup-text">
+              Penasaran kamu sebenarnya sudah di level berapa? Jawab 10 soal
+              pilihan ganda gratis, lalu dapatkan rekomendasi level awalmu —
+              dari Level 1 sampai Level 5.
+            </p>
+            <div
+              style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "center" }}
+              aria-label="Level yang dipetakan Placement Test"
+            >
+              {["Level 1 · Fundamentals", "Level 2 · Analysis", "Level 3 · Control", "Level 4 · Dashboard", "Level 5 · Automation"].map(
+                (label) => (
+                  <span key={label} className="pill gray">{label}</span>
+                ),
+              )}
+            </div>
+            <div className="placement-popup-actions">
+              <button
+                type="button"
+                ref={placementPopupStartRef}
+                className="btn primary placement-popup-start"
+                onClick={startPlacementFromPopup}
+              >
+                <ClipboardCheck size={18} /> Mulai Tes
+              </button>
+              <button type="button" className="btn outline" onClick={closePlacementPopup}>
+                Nanti saja
+              </button>
+            </div>
+            <p className="sub placement-popup-note">
+              {user
+                ? "Tes terbuka setelah kamu membagikan kode referral ke WhatsApp."
+                : "Masuk dulu, bagikan kode referralmu ke WhatsApp untuk membuka kuncinya, lalu kerjakan tesnya."}
+            </p>
+          </div>
+        </div>
+      )}
+
       {authOpen && (
         <AuthModal
           tab={authTab}
           setTab={setAuthTab}
           close={() => {
             setAuthOpen(false);
-            setReturnToTestimonial(false);
+            setAuthIntent(null);
           }}
           onAuthed={onAuthed}
           notice={
-            returnToTestimonial
+            authIntent === "testimonial"
               ? "Untuk membagikan testimoni, masuk atau daftar dulu. Setelah berhasil, kamu akan kembali ke form testimoni."
-              : undefined
+              : authIntent === "placement"
+                ? "Untuk mencoba Placement Test gratis, masuk atau daftar dulu. Setelah berhasil, kamu akan kembali ke kartu Placement Test di Beranda."
+                : undefined
           }
         />
       )}
@@ -743,16 +895,20 @@ function ProfilePage({
 // ---------- beranda ----------
 
 function HomePage({
-  me, user, go, openAuth, token, showToast, testimonialFocusSignal, onOpenBirthdays,
+  me, user, go, openAuth, token, showToast, testimonialFocusSignal, placementFocusSignal,
+  placementStartSignal, onOpenBirthdays, onOpenLearningCourse,
 }: {
   me: Me | undefined;
   user: User | null;
   go: (p: Page) => void;
-  openAuth: (t: "login" | "register", forTestimonial?: boolean) => void;
+  openAuth: (t: "login" | "register", intent?: "testimonial" | "placement" | null) => void;
   token: string;
   showToast: (m: string) => void;
   testimonialFocusSignal: number;
+  placementFocusSignal: number;
+  placementStartSignal: number;
   onOpenBirthdays: () => void;
+  onOpenLearningCourse: (courseId: number) => void;
 }) {
   const catalog = useQuery({ queryKey: ["catalog", token], queryFn: () => api.getCatalog({ token }) });
   const showcase = useQuery({
@@ -822,7 +978,7 @@ function HomePage({
               <p style={{ color: "#b9cabf", fontSize: 13.5, marginBottom: 0 }}>
                 {myCourses.length > 0
                   ? `${doneLessons} dari ${totalLessons} materi selesai di ${myCourses.length} kursus.`
-                  : "Belum ada kursus yang kamu ambil. Yuk mulai dari Level 1 · Fundamentals, atau ikuti Placement Test gratis di Learning."}
+                  : "Belum ada kursus yang kamu ambil. Yuk mulai dari Level 1 · Fundamentals, atau cek levelmu lewat Placement Test gratis di bawah ini."}
               </p>
             </>
           ) : (
@@ -838,6 +994,23 @@ function HomePage({
           )}
         </div>
       </div>
+
+      {/* Placement Test juga ditampilkan di Beranda agar pengunjung penasaran
+          mencobanya; alurnya sama persis dengan kartu di Learning. */}
+      <PlacementCard
+        variant="home"
+        token={token}
+        user={user}
+        openAuth={(t) => openAuth(t, "placement")}
+        showToast={showToast}
+        focusSignal={placementFocusSignal}
+        startSignal={placementStartSignal}
+        onOpenCourseSlug={(slug) => {
+          const target = (catalog.data?.courses ?? []).find((c) => c.slug === slug);
+          if (target) onOpenLearningCourse(target.id);
+          else go("learning");
+        }}
+      />
 
       {user?.role === "admin" && (me?.birthdayTodayCount ?? 0) > 0 && (
         <section className="card birthday-banner" aria-label="Pengingat ulang tahun member hari ini">
@@ -1014,7 +1187,7 @@ function TestimonialForm({
   token: string;
   user: User | null;
   courses: Course[];
-  openAuth: (t: "login" | "register", forTestimonial?: boolean) => void;
+  openAuth: (t: "login" | "register", intent?: "testimonial" | "placement" | null) => void;
   showToast: (m: string) => void;
   focusSignal: number;
 }) {
@@ -1153,14 +1326,14 @@ function TestimonialForm({
           <button
             type="button"
             className="btn primary"
-            onClick={() => openAuth("login", true)}
+            onClick={() => openAuth("login", "testimonial")}
           >
             <Quote size={16} /> Bagikan Testimonimu
           </button>
           <button
             type="button"
             className="btn outline"
-            onClick={() => openAuth("register", true)}
+            onClick={() => openAuth("register", "testimonial")}
           >
             Daftar Akun
           </button>
@@ -1255,14 +1428,24 @@ function CourseCard({
 type PlacementResult = ApiResponse<typeof api, "submitPlacement">;
 
 function PlacementCard({
-  token, user, openAuth, showToast, onOpenCourseSlug,
+  token, user, openAuth, showToast, onOpenCourseSlug, variant = "learning", focusSignal = 0,
+  startSignal = 0,
 }: {
   token: string;
   user: User | null;
   openAuth: (t: "login" | "register") => void;
   showToast: (m: string) => void;
   onOpenCourseSlug: (slug: string) => void;
+  // "home": varian menonjol di Beranda (judul ajakan + CTA besar);
+  // alur tesnya sama persis dengan kartu di Learning.
+  variant?: "home" | "learning";
+  focusSignal?: number;
+  // Sinyal "Mulai Tes" dari pop-up Beranda / setelah login: bila tes sudah
+  // terbuka langsung mulai mengerjakan soal, bila masih terkunci gulir ke
+  // kartu ini untuk langkah bagikan kode referral ke WhatsApp.
+  startSignal?: number;
 }) {
+  const isHome = variant === "home";
   const queryClient = useQueryClient();
   const [testOpen, setTestOpen] = useState(false);
   const [answers, setAnswers] = useState<Array<number | null>>(Array(10).fill(null));
@@ -1304,40 +1487,116 @@ function PlacementCard({
     onError: (e) => setError(errText(e)),
   });
 
+  // Setelah login dari kartu Beranda, kembali ke kartu ini supaya alurnya
+  // lanjut ke langkah berikutnya (bagikan kode referral / mulai tes).
+  const handledFocusRef = useRef(0);
+  useEffect(() => {
+    if (!isHome || !user || focusSignal === 0 || handledFocusRef.current === focusSignal) return;
+    handledFocusRef.current = focusSignal;
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById("placement-test-beranda")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [isHome, user, focusSignal]);
+
   const answered = answers.filter((a) => a !== null).length;
   const resultTitle = lastResult?.recommendedTitle ?? stored?.recommendedTitle;
   const resultSlug = lastResult?.recommendedSlug ?? stored?.recommendedSlug;
   const resultScore = lastResult?.score ?? stored?.score;
 
+  const handledStartRef = useRef(0);
+  useEffect(() => {
+    if (!isHome || !user || startSignal === 0 || handledStartRef.current === startSignal) return;
+    if (placement.isPending) return; // tunggu status kunci/hasil termuat
+    handledStartRef.current = startSignal;
+    if (shared && !resultTitle) {
+      setAnswers(Array(10).fill(null));
+      setError("");
+      setTestOpen(true);
+    } else {
+      document
+        .getElementById("placement-test-beranda")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [isHome, user, startSignal, placement.isPending, shared, resultTitle]);
+
   return (
-    <section className="card placement-card" aria-label="Placement Test gratis">
+    <section
+      id={isHome ? "placement-test-beranda" : undefined}
+      className={`card placement-card${isHome ? " placement-card-home" : ""}`}
+      style={isHome ? { scrollMarginTop: 84 } : undefined}
+      aria-label={isHome ? "Cek Level Excel Kamu — Placement Test gratis" : "Placement Test gratis"}
+    >
       <div className="placement-icon" aria-hidden>
         <ClipboardCheck size={30} />
       </div>
       <div style={{ flex: 1, minWidth: 240 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <h2 style={{ margin: 0, fontSize: 23 }}>Placement Test</h2>
-          <span className="pill">GRATIS • {rupiah(0)}</span>
+          <h2 style={{ margin: 0, fontSize: isHome ? 27 : 23 }}>
+            {isHome ? "Cek Level Excel Kamu — Gratis" : "Placement Test"}
+          </h2>
+          {isHome ? (
+            <>
+              <span className="pill">PLACEMENT TEST</span>
+              <span className="pill">10 SOAL</span>
+              <span className="pill">GRATIS • {rupiah(0)}</span>
+            </>
+          ) : (
+            <span className="pill">GRATIS • {rupiah(0)}</span>
+          )}
           {user && !shared && !placement.isPending && (
             <span className="pill amber"><Lock size={12} style={{ verticalAlign: -2 }} /> TERKUNCI</span>
           )}
           {user && shared && <span className="pill">TERBUKA</span>}
         </div>
         <p className="sub" style={{ margin: "8px 0 0", maxWidth: 640 }}>
-          Belum tahu mulai dari level berapa? Jawab 10 soal pilihan ganda yang memetakan
-          kemampuanmu ke Level 1–5, lalu dapatkan rekomendasi level awal yang tersimpan di akunmu.
+          {isHome
+            ? "Penasaran kamu sebenarnya sudah di level berapa? Jawab 10 soal pilihan ganda " +
+              "gratis, lalu dapatkan rekomendasi level awalmu — dari Level 1 sampai Level 5 — " +
+              "yang tersimpan di akunmu."
+            : "Belum tahu mulai dari level berapa? Jawab 10 soal pilihan ganda yang memetakan " +
+              "kemampuanmu ke Level 1–5, lalu dapatkan rekomendasi level awal yang tersimpan di akunmu."}
         </p>
+        {isHome && (
+          <div
+            style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}
+            aria-label="Level yang dipetakan Placement Test"
+          >
+            {["Level 1 · Fundamentals", "Level 2 · Analysis", "Level 3 · Control", "Level 4 · Dashboard", "Level 5 · Automation"].map(
+              (label) => (
+                <span key={label} className="pill gray">{label}</span>
+              ),
+            )}
+          </div>
+        )}
 
         {!user ? (
-          <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-            <span className="sub" style={{ fontSize: 14 }}>Masuk dulu untuk membuka Placement Test gratis ini.</span>
-            <button type="button" className="btn primary small" onClick={() => openAuth("login")}>
-              Masuk
-            </button>
-            <button type="button" className="btn outline small" onClick={() => openAuth("register")}>
-              Daftar Akun
-            </button>
-          </div>
+          isHome ? (
+            <div style={{ marginTop: 16, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <button type="button" className="btn primary" onClick={() => openAuth("login")}>
+                <ClipboardCheck size={17} /> Coba Placement Test Gratis
+              </button>
+              <button type="button" className="btn outline" onClick={() => openAuth("register")}>
+                Daftar Akun Gratis
+              </button>
+              <span className="sub" style={{ fontSize: 14 }}>
+                Masuk atau daftar dulu untuk membuka tesnya, lalu bagikan kode
+                referralmu ke WhatsApp dan tes langsung terbuka.
+              </span>
+            </div>
+          ) : (
+            <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <span className="sub" style={{ fontSize: 14 }}>Masuk dulu untuk membuka Placement Test gratis ini.</span>
+              <button type="button" className="btn primary small" onClick={() => openAuth("login")}>
+                Masuk
+              </button>
+              <button type="button" className="btn outline small" onClick={() => openAuth("register")}>
+                Daftar Akun
+              </button>
+            </div>
+          )
         ) : placement.isPending ? (
           <p className="sub" style={{ marginTop: 12 }}>Memuat status Placement Test…</p>
         ) : !shared ? (
@@ -1393,9 +1652,9 @@ function PlacementCard({
             <span className="sub" style={{ fontSize: 14 }}>
               Kode referralmu sudah dibagikan, tesnya sudah terbuka. Semangat!
             </span>
-            <button type="button" className="btn primary small"
+            <button type="button" className={`btn primary${isHome ? "" : " small"}`}
               onClick={() => { setAnswers(Array(10).fill(null)); setError(""); setTestOpen(true); }}>
-              Mulai Placement Test
+              {isHome ? "Mulai Tes Sekarang" : "Mulai Placement Test"}
             </button>
           </div>
         )}
@@ -1551,17 +1810,26 @@ function TieredLessonList({
 }
 
 function LearningPage({
-  token, user, openAuth, search, showToast,
+  token, user, openAuth, search, showToast, initialCourseId = null, onInitialCourseConsumed,
 }: {
   token: string;
   user: User | null;
   openAuth: (t: "login" | "register") => void;
   search: string;
   showToast: (m: string) => void;
+  // Course yang langsung dibuka saat masuk dari rekomendasi Placement Test Beranda.
+  initialCourseId?: number | null;
+  onInitialCourseConsumed?: () => void;
 }) {
   const queryClient = useQueryClient();
   const [track, setTrack] = useState<LearningTrack>("excel");
-  const [openCourseId, setOpenCourseId] = useState<number | null>(null);
+  const [openCourseId, setOpenCourseId] = useState<number | null>(initialCourseId);
+
+  useEffect(() => {
+    if (initialCourseId !== null) onInitialCourseConsumed?.();
+    // Hanya sekali saat halaman dibuka dari Beranda.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [editCourse, setEditCourse] = useState<Course | null>(null);
   const [addingCourse, setAddingCourse] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Course | null>(null);

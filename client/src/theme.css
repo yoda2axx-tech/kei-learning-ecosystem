@@ -289,6 +289,53 @@ table.plain th { background: #f2f7f3; }
   width: 62px; height: 62px; border-radius: 18px; background: var(--mint);
   color: var(--accent-dark); display: grid; place-items: center; flex: none;
 }
+/* Varian Beranda: lebih menonjol agar pengunjung penasaran mencobanya. */
+.placement-card-home {
+  margin-top: 22px; padding: 26px; border: 2px solid #8fd3a5;
+  background: linear-gradient(160deg, #ffffff, #e9f9ee);
+  box-shadow: 0 14px 34px rgba(15, 46, 28, .12);
+}
+.placement-card-home .placement-icon {
+  width: 72px; height: 72px; border-radius: 20px;
+  background: var(--lime); color: var(--deep);
+}
+@media (max-width: 600px) {
+  .placement-card-home { padding: 20px; }
+  .placement-card-home .placement-icon { width: 58px; height: 58px; border-radius: 16px; }
+}
+/* Pop-up Placement Test saat pertama kali membuka website (sekali saja). */
+.placement-popup-back {
+  position: fixed; inset: 0; background: rgba(8, 26, 16, .62); z-index: 120;
+  display: flex; align-items: center; justify-content: center;
+  padding: 18px; overflow-y: auto;
+}
+.placement-popup {
+  position: relative; background: linear-gradient(165deg, #ffffff, #e9f9ee);
+  border: 2px solid #8fd3a5; border-radius: 22px;
+  width: min(520px, 100%); padding: 30px 28px 24px; text-align: center;
+  box-shadow: 0 24px 60px rgba(8, 26, 16, .35); margin: auto 0;
+}
+.placement-popup-close { position: absolute; top: 12px; right: 12px; }
+.placement-popup-icon {
+  width: 76px; height: 76px; border-radius: 22px; margin: 0 auto;
+  background: var(--lime); color: var(--deep);
+}
+.placement-popup-title {
+  margin: 14px 0 8px; font-size: clamp(26px, 6vw, 34px);
+  line-height: 1.12; letter-spacing: -.5px; font-weight: 900;
+}
+.placement-popup-text { margin: 0 auto 16px; max-width: 420px; font-size: 15.5px; }
+.placement-popup-actions {
+  display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 22px;
+}
+.placement-popup-start { padding: 13px 26px; font-size: 16px; min-height: 50px; }
+.placement-popup-note { font-size: 13px; margin: 14px auto 0; max-width: 400px; }
+@media (max-width: 600px) {
+  .placement-popup { padding: 24px 18px 20px; border-radius: 18px; }
+  .placement-popup-icon { width: 62px; height: 62px; border-radius: 18px; }
+  .placement-popup-actions { flex-direction: column; }
+  .placement-popup-actions .btn { width: 100%; }
+}
 .course.paket-card { display: grid; grid-template-columns: 340px 1fr; }
 .course.paket-card .cover { height: 100%; min-height: 240px; }
 .course.paket-card .body { padding: 24px; }
