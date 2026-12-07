@@ -368,7 +368,16 @@ function SalesTab({ orders }: { orders: Order[] }) {
                     </small>
                     {o.voucherCode ? <><br /><small className="sub">Voucher {o.voucherCode}</small></> : null}
                   </td>
-                  <td><b>{rupiah(o.amount)}</b>{o.discount > 0 ? <><br /><small className="sub">Diskon {rupiah(o.discount)}</small></> : null}</td>
+                  <td>
+                    <b>{rupiah(o.amount)}</b>
+                    {o.discount > 0 ? <><br /><small className="sub">Diskon {rupiah(o.discount)}</small></> : null}
+                    {o.cashbackCoins > 0 ? (
+                      <><br /><small style={{ color: "var(--accent-dark)", fontWeight: 700 }}>
+                        Cashback {o.status === "lunas" ? "+" : ""}{o.cashbackCoins.toLocaleString("id-ID")} koin
+                        {o.status === "lunas" ? "" : " (setelah lunas)"}
+                      </small></>
+                    ) : null}
+                  </td>
                   <td><span className={`pill${o.status === "lunas" ? "" : " amber"}`}>{o.status === "lunas" ? "LUNAS" : "MENUNGGU PEMBAYARAN"}</span></td>
                 </tr>
               ))}
@@ -2605,6 +2614,12 @@ function MerchandiseTab({ token, showToast }: { token: string; showToast: (m: st
                     {o.paymentMethod === "koin"
                       ? `${o.coinAmount.toLocaleString("id-ID")} koin`
                       : `Transfer ${rupiah(o.amount)}`}
+                    {o.cashbackCoins > 0 ? (
+                      <><br /><small style={{ color: "var(--accent-dark)", fontWeight: 700 }}>
+                        Cashback {o.status === "lunas" ? "+" : ""}{o.cashbackCoins.toLocaleString("id-ID")} koin
+                        {o.status === "lunas" ? "" : " (setelah lunas)"}
+                      </small></>
+                    ) : null}
                   </td>
                   <td>
                     <span className={`pill${o.status === "lunas" ? "" : " amber"}`}>

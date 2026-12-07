@@ -826,6 +826,39 @@ const COIN_CLAIM_INTERVAL_MS = 60 * 60 * 1000;
 // Hadiah referral berupa koin: pemilik kode +100, pendaftar yang memakai kode +50.
 const REFERRAL_OWNER_COINS = 100;
 const REFERRAL_JOINER_COINS = 50;
+// Cashback pembelian 10% untuk setiap pembelian course (termasuk paket) dan
+// merchandise yang berhasil. Bayar uang: 10% total bayar rupiah dikonversi
+// ke koin dengan kurs 1 koin = Rp100, dibulatkan ke bawah (Rp49.000 -> 49
+// koin, Rp89.000 -> 89 koin). Bayar koin: 10% harga koinnya, dibulatkan ke
+// bawah (890 koin -> 89 koin).
+const cashbackFromRupiah = (amount: number) => Math.floor(amount / 1000);
+const cashbackFromCoins = (coins: number) => Math.floor(coins / 10);
+
+// Memberikan cashback ke saldo pembeli dan mencatatnya di riwayat koin
+// sebagai "Cashback pembelian". `currentBalance` adalah saldo pembeli saat
+// ini (setelah potongan lain dalam alur yang sama, bila ada). Mengembalikan
+// saldo akhir. Cashback 0 (harga sangat kecil) tidak dicatat.
+async function grantCashback(
+  db: Db,
+  userId: number,
+  currentBalance: number,
+  cashbackCoins: number,
+  itemLabel: string,
+): Promise<number> {
+  if (cashbackCoins <= 0) return currentBalance;
+  const balance = currentBalance + cashbackCoins;
+  await db
+    .update(schema.users)
+    .set({ coinBalance: balance })
+    .where(eq(schema.users.id, userId));
+  await db.insert(schema.coinTransactions).values({
+    userId,
+    kind: "cashback_pembelian",
+    amount: cashbackCoins,
+    description: `Cashback pembelian ${itemLabel} (10%)`,
+  });
+  return balance;
+}
 const DEFAULT_COIN_PACKAGES = [
   { coins: 100, price: 10000 },
   { coins: 500, price: 45000 },
@@ -1857,6 +1890,7 @@ export const Actions = {
           amount: z.number(),
           discount: z.number(),
           voucherCode: z.string(),
+          cashbackCoins: z.number(),
           status: z.string(),
           createdAt: z.string(),
         }),
@@ -1876,6 +1910,7 @@ export const Actions = {
         amount: number;
         discount: number;
         voucherCode: string;
+        cashbackCoins: number;
         status: string;
         createdAt: string;
       }> = [];
@@ -1902,6 +1937,14 @@ export const Actions = {
           amount: o.amount,
           discount: o.discount,
           voucherCode: o.voucherCode,
+          // Order lama yang masih menunggu pembayaran belum punya catatan
+          // cashback; tampilkan yang akan diterima saat lunas nanti.
+          cashbackCoins:
+            o.cashbackCoins > 0
+              ? o.cashbackCoins
+              : o.status !== "lunas"
+                ? cashbackFromRupiah(o.amount)
+                : 0,
           status: o.status,
           createdAt: o.createdAt.toISOString(),
         }));
@@ -1930,7 +1973,8 @@ export const Actions = {
   }),
 
   checkout: defineAction({
-    description: "Membuat order pembelian kursus, dengan diskon voucher bila kode valid dan sudah diklaim.",
+    description:
+      "Membuat order pembelian kursus (termasuk paket), dengan diskon voucher bila kode valid dan sudah diklaim; cashback koin 10% dari total bayar dicatat dan masuk saldo setelah pembayaran lunas.",
     request: z.object({
       token: tokenField,
       courseId: z.number().int().positive(),
@@ -1940,6 +1984,7 @@ export const Actions = {
       orderId: z.number(),
       amount: z.number(),
       discount: z.number(),
+      cashbackCoins: z.number(),
       courseTitle: z.string(),
     }),
     async handler(ctx, args) {
@@ -1992,32 +2037,57 @@ export const Actions = {
           .where(eq(schema.voucherClaims.id, claim.id));
       }
       const amount = course.price - discount;
+      const cashbackCoins = cashbackFromRupiah(amount);
       const inserted = await db
         .insert(schema.orders)
-        .values({ userId: user.id, courseId: course.id, amount, discount, voucherCode })
+        .values({
+          userId: user.id,
+          courseId: course.id,
+          amount,
+          discount,
+          voucherCode,
+          cashbackCoins,
+        })
         .returning({ id: schema.orders.id });
       const orderId = inserted[0]?.id;
       if (!orderId) throw new Error("Checkout gagal, coba lagi.");
       ctx.invalidateQueries();
-      return { orderId, amount, discount, courseTitle: course.title };
+      return { orderId, amount, discount, cashbackCoins, courseTitle: course.title };
     },
   }),
 
   confirmPayment: defineAction({
-    description: "Mengonfirmasi pembayaran manual sebuah order dan mengaktifkan enrollment kursus.",
+    description:
+      "Mengonfirmasi pembayaran manual sebuah order, mengaktifkan enrollment kursus, dan memberikan cashback koin 10% dari total bayar ke saldo pembeli.",
     request: z.object({ token: tokenField, orderId: z.number().int().positive() }),
-    response: okResponse,
-    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+    response: z.object({
+      ok: z.literal(true),
+      cashbackCoins: z.number(),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(db, args.token);
       const rows = await db.select().from(schema.orders).where(eq(schema.orders.id, args.orderId)).limit(1);
       const order = rows[0];
       if (!order || order.userId !== user.id) throw new Error("Order tidak ditemukan.");
-      if (order.status === "lunas") return { ok: true };
-      await db
+      if (order.status === "lunas")
+        return { ok: true as const, cashbackCoins: 0, message: "Order ini sudah lunas sebelumnya." };
+      // Cashback tercatat saat checkout; order lama yang belum punya catatan
+      // dihitung dari total bayarnya sekarang.
+      const cashbackCoins =
+        order.cashbackCoins > 0 ? order.cashbackCoins : cashbackFromRupiah(order.amount);
+      // Tandai lunas hanya bila masih menunggu pembayaran, supaya cashback
+      // tidak pernah diberikan dua kali untuk order yang sama.
+      const updated = await db
         .update(schema.orders)
-        .set({ status: "lunas", paidAt: new Date() })
-        .where(eq(schema.orders.id, order.id));
+        .set({ status: "lunas", paidAt: new Date(), cashbackCoins })
+        .where(
+          and(eq(schema.orders.id, order.id), eq(schema.orders.status, "menunggu_pembayaran")),
+        )
+        .returning({ id: schema.orders.id });
+      if (updated.length === 0)
+        return { ok: true as const, cashbackCoins: 0, message: "Order ini sudah lunas sebelumnya." };
       const existing = await db
         .select({ id: schema.enrollments.id })
         .from(schema.enrollments)
@@ -2057,8 +2127,23 @@ export const Actions = {
           }
         }
       }
+      // Cashback koin 10% masuk saldo segera setelah pembayaran terkonfirmasi.
+      await grantCashback(
+        db,
+        user.id,
+        user.coinBalance,
+        cashbackCoins,
+        boughtRows[0]?.title ?? "course",
+      );
       ctx.invalidateQueries();
-      return { ok: true };
+      return {
+        ok: true as const,
+        cashbackCoins,
+        message:
+          cashbackCoins > 0
+            ? `Pembayaran terkonfirmasi. Kamu mendapat cashback ${cashbackCoins.toLocaleString("id-ID")} koin (10% dari total bayar).`
+            : "Pembayaran terkonfirmasi.",
+      };
     },
   }),
 
@@ -3998,6 +4083,7 @@ export const Actions = {
           amount: z.number(),
           discount: z.number(),
           voucherCode: z.string(),
+          cashbackCoins: z.number(),
           status: z.string(),
           createdAt: z.string(),
           paidAt: z.string().nullable(),
@@ -4220,6 +4306,12 @@ export const Actions = {
           amount: o.amount,
           discount: o.discount,
           voucherCode: o.voucherCode,
+          cashbackCoins:
+            o.cashbackCoins > 0
+              ? o.cashbackCoins
+              : o.status !== "lunas"
+                ? cashbackFromRupiah(o.amount)
+                : 0,
           status: o.status,
           createdAt: o.createdAt.toISOString(),
           paidAt: o.paidAt ? o.paidAt.toISOString() : null,
@@ -4238,6 +4330,12 @@ export const Actions = {
           amount: o.amount,
           discount: 0,
           voucherCode: "",
+          cashbackCoins:
+            o.cashbackCoins > 0
+              ? o.cashbackCoins
+              : o.status !== "lunas"
+                ? cashbackFromRupiah(o.amount)
+                : 0,
           status: o.status,
           createdAt: o.createdAt.toISOString(),
           paidAt: o.paidAt ? o.paidAt.toISOString() : null,
@@ -5052,6 +5150,7 @@ export const Actions = {
           amount: z.number(),
           coinAmount: z.number(),
           paymentMethod: z.string(),
+          cashbackCoins: z.number(),
           status: z.string(),
           createdAt: z.string(),
         }),
@@ -5106,6 +5205,14 @@ export const Actions = {
           amount: o.amount,
           coinAmount: o.coinAmount,
           paymentMethod: o.paymentMethod,
+          // Pesanan lama yang masih menunggu pembayaran belum punya catatan
+          // cashback; tampilkan yang akan diterima saat lunas nanti.
+          cashbackCoins:
+            o.cashbackCoins > 0
+              ? o.cashbackCoins
+              : o.status !== "lunas"
+                ? cashbackFromRupiah(o.amount)
+                : 0,
           status: o.status,
           createdAt: o.createdAt.toISOString(),
         })),
@@ -5115,13 +5222,17 @@ export const Actions = {
 
   buyMerchandise: defineAction({
     description:
-      "Checkout merchandise di Store: bayar dengan koin (saldo langsung terpotong, kurs 1 koin = Rp100) atau transfer bank manual; stok berkurang 1.",
+      "Checkout merchandise di Store: bayar dengan koin (saldo langsung terpotong, kurs 1 koin = Rp100) atau transfer bank manual; stok berkurang 1 dan pembeli mendapat cashback koin 10% (langsung untuk bayar koin, setelah pembayaran terkonfirmasi untuk transfer).",
     request: z.object({
       token: tokenField,
       merchId: z.number().int().positive(),
       paymentMethod: z.enum(["koin", "transfer"]),
     }),
-    response: z.object({ message: z.string(), status: z.string() }),
+    response: z.object({
+      message: z.string(),
+      status: z.string(),
+      cashbackCoins: z.number(),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(db, args.token);
@@ -5146,6 +5257,8 @@ export const Actions = {
         .set({ stock: item.stock - 1 })
         .where(eq(schema.merchandise.id, item.id));
       if (args.paymentMethod === "koin") {
+        // Cashback 10% dari harga koinnya, langsung kembali ke saldo.
+        const cashbackCoins = cashbackFromCoins(item.coinPrice);
         await db
           .update(schema.users)
           .set({ coinBalance: user.coinBalance - item.coinPrice })
@@ -5156,6 +5269,13 @@ export const Actions = {
           amount: -item.coinPrice,
           description: `Beli ${item.name} dengan koin`,
         });
+        await grantCashback(
+          db,
+          user.id,
+          user.coinBalance - item.coinPrice,
+          cashbackCoins,
+          item.name,
+        );
         await db.insert(schema.merchOrders).values({
           userId: user.id,
           merchId: item.id,
@@ -5163,15 +5283,23 @@ export const Actions = {
           amount: item.price,
           coinAmount: item.coinPrice,
           paymentMethod: "koin",
+          cashbackCoins,
           status: "lunas",
           paidAt: new Date(),
         });
         ctx.invalidateQueries();
         return {
-          message: `${item.name} berhasil dibeli dengan ${item.coinPrice.toLocaleString("id-ID")} koin. Terima kasih!`,
+          message:
+            cashbackCoins > 0
+              ? `${item.name} berhasil dibeli dengan ${item.coinPrice.toLocaleString("id-ID")} koin. Kamu mendapat cashback ${cashbackCoins.toLocaleString("id-ID")} koin (10%). Terima kasih!`
+              : `${item.name} berhasil dibeli dengan ${item.coinPrice.toLocaleString("id-ID")} koin. Terima kasih!`,
           status: "lunas",
+          cashbackCoins,
         };
       }
+      // Cashback 10% dari harga rupiah (kurs 1 koin = Rp100), masuk saldo
+      // setelah pembayaran transfer terkonfirmasi.
+      const cashbackCoins = cashbackFromRupiah(item.price);
       await db.insert(schema.merchOrders).values({
         userId: user.id,
         merchId: item.id,
@@ -5179,21 +5307,26 @@ export const Actions = {
         amount: item.price,
         coinAmount: 0,
         paymentMethod: "transfer",
+        cashbackCoins,
         status: "menunggu_pembayaran",
       });
       ctx.invalidateQueries();
       return {
-        message: `Pesanan ${item.name} dibuat. Transfer manual ke KEI, lalu tekan "Saya Sudah Membayar".`,
+        message:
+          cashbackCoins > 0
+            ? `Pesanan ${item.name} dibuat. Transfer manual ke KEI, lalu tekan "Saya Sudah Membayar" — setelah terkonfirmasi kamu mendapat cashback ${cashbackCoins.toLocaleString("id-ID")} koin (10%).`
+            : `Pesanan ${item.name} dibuat. Transfer manual ke KEI, lalu tekan "Saya Sudah Membayar".`,
         status: "menunggu_pembayaran",
+        cashbackCoins,
       };
     },
   }),
 
   confirmMerchPayment: defineAction({
     description:
-      "Mengonfirmasi pembayaran manual transfer sebuah pesanan merchandise dan menandainya lunas.",
+      "Mengonfirmasi pembayaran manual transfer sebuah pesanan merchandise, menandainya lunas, dan memberikan cashback koin 10% dari harga ke saldo pembeli.",
     request: z.object({ token: tokenField, orderId: z.number().int().positive() }),
-    response: z.object({ message: z.string() }),
+    response: z.object({ message: z.string(), cashbackCoins: z.number() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(db, args.token);
@@ -5207,15 +5340,35 @@ export const Actions = {
       const order = rows[0];
       if (!order) throw new Error("Pesanan merchandise tidak ditemukan.");
       if (order.status === "lunas") {
-        return { message: `Pesanan ${order.itemName} sudah lunas.` };
+        return { message: `Pesanan ${order.itemName} sudah lunas.`, cashbackCoins: 0 };
       }
-      await db
+      // Cashback tercatat saat checkout; pesanan lama yang belum punya
+      // catatan dihitung dari harganya sekarang.
+      const cashbackCoins =
+        order.cashbackCoins > 0 ? order.cashbackCoins : cashbackFromRupiah(order.amount);
+      // Tandai lunas hanya bila masih menunggu pembayaran, supaya cashback
+      // tidak pernah diberikan dua kali untuk pesanan yang sama.
+      const updated = await db
         .update(schema.merchOrders)
-        .set({ status: "lunas", paidAt: new Date() })
-        .where(eq(schema.merchOrders.id, order.id));
+        .set({ status: "lunas", paidAt: new Date(), cashbackCoins })
+        .where(
+          and(
+            eq(schema.merchOrders.id, order.id),
+            eq(schema.merchOrders.status, "menunggu_pembayaran"),
+          ),
+        )
+        .returning({ id: schema.merchOrders.id });
+      if (updated.length === 0) {
+        return { message: `Pesanan ${order.itemName} sudah lunas.`, cashbackCoins: 0 };
+      }
+      await grantCashback(db, user.id, user.coinBalance, cashbackCoins, order.itemName);
       ctx.invalidateQueries();
       return {
-        message: `Pembayaran ${order.itemName} terkonfirmasi. Pesananmu kami proses, terima kasih!`,
+        message:
+          cashbackCoins > 0
+            ? `Pembayaran ${order.itemName} terkonfirmasi. Kamu mendapat cashback ${cashbackCoins.toLocaleString("id-ID")} koin (10%). Pesananmu kami proses, terima kasih!`
+            : `Pembayaran ${order.itemName} terkonfirmasi. Pesananmu kami proses, terima kasih!`,
+        cashbackCoins,
       };
     },
   }),
@@ -5246,6 +5399,7 @@ export const Actions = {
           amount: z.number(),
           coinAmount: z.number(),
           paymentMethod: z.string(),
+          cashbackCoins: z.number(),
           status: z.string(),
           createdAt: z.string(),
         }),
@@ -5292,6 +5446,12 @@ export const Actions = {
           amount: o.amount,
           coinAmount: o.coinAmount,
           paymentMethod: o.paymentMethod,
+          cashbackCoins:
+            o.cashbackCoins > 0
+              ? o.cashbackCoins
+              : o.status !== "lunas"
+                ? cashbackFromRupiah(o.amount)
+                : 0,
           status: o.status,
           createdAt: o.createdAt.toISOString(),
         })),

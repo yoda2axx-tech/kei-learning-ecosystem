@@ -72,6 +72,9 @@ export const orders = sqliteTable("orders", {
   amount: integer("amount").notNull(),
   discount: integer("discount").notNull().default(0),
   voucherCode: text("voucher_code").notNull().default(""),
+  // Cashback koin 10% dari total bayar (kurs 1 koin = Rp100, dibulatkan ke
+  // bawah); dicatat saat checkout, masuk saldo setelah pembayaran lunas.
+  cashbackCoins: integer("cashback_coins").notNull().default(0),
   status: text("status", { enum: ["menunggu_pembayaran", "lunas"] })
     .notNull()
     .default("menunggu_pembayaran"),
@@ -279,7 +282,15 @@ export const coinTransactions = sqliteTable("coin_transactions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
   kind: text("kind", {
-    enum: ["klaim", "topup", "gift_terkirim", "gift_diterima", "bonus_referral", "beli_merchandise"],
+    enum: [
+      "klaim",
+      "topup",
+      "gift_terkirim",
+      "gift_diterima",
+      "bonus_referral",
+      "beli_merchandise",
+      "cashback_pembelian",
+    ],
   }).notNull(),
   amount: integer("amount").notNull(),
   description: text("description").notNull().default(""),
@@ -346,6 +357,9 @@ export const merchOrders = sqliteTable("merch_orders", {
   paymentMethod: text("payment_method", { enum: ["koin", "transfer"] })
     .notNull()
     .default("transfer"),
+  // Cashback koin 10%: dari harga Rp (kurs 1 koin = Rp100) untuk transfer,
+  // dari harga koin untuk bayar koin; dibulatkan ke bawah.
+  cashbackCoins: integer("cashback_coins").notNull().default(0),
   status: text("status", { enum: ["menunggu_pembayaran", "lunas"] })
     .notNull()
     .default("menunggu_pembayaran"),

@@ -42,6 +42,10 @@ type Course = ApiResponse<typeof api, "getCatalog">["courses"][number];
 const LOCKED: Page[] = ["community", "chat", "profile", "voucher", "cert"];
 
 const rupiah = (n: number) => "Rp" + n.toLocaleString("id-ID");
+// Cashback pembelian 10% jadi koin (sama dengan perhitungan server):
+// bayar rupiah -> 10% harga / Rp100 per koin; bayar koin -> 10% harga koin.
+const cashbackFromRupiah = (amount: number) => Math.floor(amount / 1000);
+const cashbackFromCoins = (coins: number) => Math.floor(coins / 10);
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 const fmtDateTime = (iso: string) =>
@@ -1224,6 +1228,13 @@ function CourseCard({
             {course.enrolled ? "Lanjut Belajar" : course.price === null ? "Lihat Detail" : "Lihat & Daftar"}
           </button>
         </div>
+        {!course.enrolled && course.price !== null && cashbackFromRupiah(course.price) > 0 && (
+          <small style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 10, color: "var(--accent-dark)", fontWeight: 700 }}>
+            <Coins size={15} aria-hidden />
+            Cashback 10%: dapat {cashbackFromRupiah(course.price).toLocaleString("id-ID")} koin
+            setelah pembayaran lunas
+          </small>
+        )}
         {isAdmin && (
           <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
             <button type="button" className="btn outline small"
@@ -1572,9 +1583,13 @@ function LearningPage({
 
   const confirm = useMutation({
     mutationFn: (orderId: number) => api.confirmPayment({ token, orderId }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       void queryClient.invalidateQueries();
-      showToast("Pembayaran terkonfirmasi. Kursusmu sudah aktif, selamat belajar!");
+      showToast(
+        res.cashbackCoins > 0
+          ? `Pembayaran terkonfirmasi, kursusmu aktif. Cashback ${res.cashbackCoins.toLocaleString("id-ID")} koin masuk ke saldo kamu!`
+          : "Pembayaran terkonfirmasi. Kursusmu sudah aktif, selamat belajar!",
+      );
     },
     onError: (e) => showToast(errText(e)),
   });
@@ -1825,6 +1840,12 @@ function LearningPage({
               <span style={{ flex: 1, minWidth: 200 }}>
                 {o.courseTitle} — <b>{rupiah(o.amount)}</b>
                 {o.discount > 0 && <span className="sub"> (diskon {rupiah(o.discount)} via {o.voucherCode})</span>}
+                {o.cashbackCoins > 0 && (
+                  <span style={{ display: "block", color: "var(--accent-dark)", fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
+                    Cashback {o.cashbackCoins.toLocaleString("id-ID")} koin (10%) masuk saldo
+                    setelah pembayaran terkonfirmasi
+                  </span>
+                )}
               </span>
               <button type="button" className="btn primary small" disabled={confirm.isPending}
                 onClick={() => confirm.mutate(o.id)} aria-label={`Konfirmasi pembayaran ${o.courseTitle}`}>
@@ -1867,13 +1888,26 @@ function LearningPage({
           <h2 style={{ marginTop: 36, fontSize: 22 }}>Riwayat pembelianku</h2>
           <div className="table-wrap">
             <table className="plain">
-              <thead><tr><th>Kursus</th><th>Tanggal</th><th>Total</th><th>Status</th></tr></thead>
+              <thead><tr><th>Kursus</th><th>Tanggal</th><th>Total</th><th>Cashback</th><th>Status</th></tr></thead>
               <tbody>
                 {(catalog.data?.orders ?? []).map((o) => (
                   <tr key={o.id}>
                     <td><b>{o.courseTitle}</b>{o.voucherCode && <><br /><small className="sub">Voucher {o.voucherCode}</small></>}</td>
                     <td>{fmtDate(o.createdAt)}</td>
                     <td>{rupiah(o.amount)}</td>
+                    <td>
+                      {o.cashbackCoins > 0 ? (
+                        <b style={{ color: "var(--accent-dark)" }}>
+                          {o.status === "lunas" ? "+" : ""}
+                          {o.cashbackCoins.toLocaleString("id-ID")} koin
+                        </b>
+                      ) : (
+                        <span className="sub">—</span>
+                      )}
+                      {o.cashbackCoins > 0 && o.status !== "lunas" && (
+                        <><br /><small className="sub">setelah lunas</small></>
+                      )}
+                    </td>
                     <td>
                       <span className={`pill${o.status === "lunas" ? "" : " amber"}`}>
                         {o.status === "lunas" ? "LUNAS" : "MENUNGGU PEMBAYARAN"}
@@ -2087,7 +2121,12 @@ function CourseModal({
   const queryClient = useQueryClient();
   const [voucherCode, setVoucherCode] = useState("");
   const [error, setError] = useState("");
-  const [order, setOrder] = useState<{ orderId: number; amount: number; discount: number } | null>(null);
+  const [order, setOrder] = useState<{
+    orderId: number;
+    amount: number;
+    discount: number;
+    cashbackCoins: number;
+  } | null>(null);
 
   const checkout = useMutation({
     mutationFn: () => api.checkout({ token, courseId: course.id, voucherCode }),
@@ -2099,9 +2138,13 @@ function CourseModal({
   });
   const confirm = useMutation({
     mutationFn: (orderId: number) => api.confirmPayment({ token, orderId }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       void queryClient.invalidateQueries();
-      showToast(`Kursus ${course.title} aktif. Selamat belajar!`);
+      showToast(
+        res.cashbackCoins > 0
+          ? `Kursus ${course.title} aktif. Cashback ${res.cashbackCoins.toLocaleString("id-ID")} koin masuk ke saldo kamu!`
+          : `Kursus ${course.title} aktif. Selamat belajar!`,
+      );
       close();
     },
     onError: (e) => setError(errText(e)),
@@ -2184,6 +2227,15 @@ function CourseModal({
               Total bayar <b>{rupiah(order.amount)}</b>
               {order.discount > 0 && <> (sudah termasuk diskon voucher {rupiah(order.discount)})</>}.
               Transfer manual ke KEI Learning, lalu konfirmasi di bawah ini untuk mengaktifkan kursus.
+              {order.cashbackCoins > 0 && (
+                <>
+                  {" "}Setelah terkonfirmasi, kamu mendapat{" "}
+                  <b style={{ color: "var(--accent-dark)" }}>
+                    cashback {order.cashbackCoins.toLocaleString("id-ID")} koin (10%)
+                  </b>{" "}
+                  ke saldo koinmu.
+                </>
+              )}
             </p>
             <button type="button" className="btn primary" style={{ width: "100%" }}
               disabled={confirm.isPending} onClick={() => confirm.mutate(order.orderId)}>
@@ -2196,6 +2248,15 @@ function CourseModal({
               <span className="sub">Harga kursus</span>
               <span className="price">{rupiah(course.price)}</span>
             </div>
+            {cashbackFromRupiah(course.price) > 0 && (
+              <p className="sub" style={{ fontSize: 13.5, margin: "0 0 10px" }}>
+                Setiap pembelian dapat{" "}
+                <b style={{ color: "var(--accent-dark)" }}>cashback 10% jadi koin</b> (
+                {cashbackFromRupiah(course.price).toLocaleString("id-ID")} koin dari harga
+                ini; bila memakai voucher, dihitung dari total bayar) — masuk saldo setelah
+                pembayaran lunas.
+              </p>
+            )}
             <label className="flabel" htmlFor="checkout-voucher">Kode voucher (opsional, klaim dulu di menu Voucher &amp; Referral)</label>
             <input id="checkout-voucher" className="field" value={voucherCode} {...FIELDS.checkout.voucherCode}
               onChange={(e) => setVoucherCode(e.target.value)} placeholder="Mis. KEI-WELCOME20" />
@@ -2462,6 +2523,7 @@ const COIN_TX_LABEL: Record<string, string> = {
   gift_diterima: "Gift diterima",
   bonus_referral: "Bonus referral",
   beli_merchandise: "Beli merchandise",
+  cashback_pembelian: "Cashback pembelian",
 };
 
 function CoinWalletCard({
@@ -2486,7 +2548,8 @@ function CoinWalletCard({
           <h2 style={{ margin: 0, fontSize: 22 }}>Koin Saya</h2>
           <p className="sub" style={{ margin: "6px 0 0", fontSize: 14 }}>
             Koin dipakai untuk mengirim gift ke anggota dan mentor, serta membeli
-            merchandise. Klaim{" "}
+            merchandise. Setiap pembelian course dan merchandise juga mendapat{" "}
+            <b style={{ color: "var(--text)" }}>cashback 10% jadi koin</b>. Klaim{" "}
             <b style={{ color: "var(--text)" }}>+{data?.claimAmount ?? 10} koin</b> setiap 1 jam,
             atau top up paket koin di tab Store.
           </p>
@@ -3255,7 +3318,8 @@ function StorePage({
       <h1 className="title">Top up koin dan merchandise KEI.</h1>
       <p className="sub" style={{ maxWidth: 760 }}>
         Beli paket koin untuk gift dan merchandise, atau bawa pulang merchandise KEI —
-        bisa dibayar dengan koin (1 koin = Rp100) maupun transfer bank manual.
+        bisa dibayar dengan koin (1 koin = Rp100) maupun transfer bank manual. Setiap
+        pembelian merchandise (dan course) mendapat cashback 10% yang kembali jadi koin.
       </p>
 
       {/* ----- top up koin ----- */}
@@ -3414,6 +3478,20 @@ function StorePage({
                       <small className="sub" style={{ display: "block" }}>
                         atau {item.coinPrice.toLocaleString("id-ID")} koin
                       </small>
+                      {(cashbackFromRupiah(item.price) > 0 ||
+                        cashbackFromCoins(item.coinPrice) > 0) && (
+                        <small
+                          style={{
+                            display: "flex", alignItems: "center", gap: 5, marginTop: 4,
+                            color: "var(--accent-dark)", fontWeight: 700,
+                          }}
+                        >
+                          <Coins size={14} aria-hidden />
+                          {cashbackFromRupiah(item.price) === cashbackFromCoins(item.coinPrice)
+                            ? `Cashback ${cashbackFromRupiah(item.price).toLocaleString("id-ID")} koin (10%)`
+                            : `Cashback 10%: ${cashbackFromRupiah(item.price).toLocaleString("id-ID")} koin (transfer) / ${cashbackFromCoins(item.coinPrice).toLocaleString("id-ID")} koin (koin)`}
+                        </small>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -3458,6 +3536,12 @@ function StorePage({
                 <span className="sub">
                   (transfer manual, {fmtDateTime(o.createdAt)}) menunggu pembayaran
                 </span>
+                {o.cashbackCoins > 0 && (
+                  <span style={{ display: "block", color: "var(--accent-dark)", fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
+                    Cashback {o.cashbackCoins.toLocaleString("id-ID")} koin (10%) masuk saldo
+                    setelah pembayaran terkonfirmasi
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -3477,6 +3561,14 @@ function StorePage({
                 <b>{o.itemName}</b> — {rupiah(o.amount)}
                 {o.paymentMethod === "koin" &&
                   ` (${o.coinAmount.toLocaleString("id-ID")} koin)`}
+                {o.cashbackCoins > 0 && (
+                  <>
+                    {" "}·{" "}
+                    <b style={{ color: "var(--accent-dark)" }}>
+                      cashback +{o.cashbackCoins.toLocaleString("id-ID")} koin
+                    </b>
+                  </>
+                )}
                 <br />
                 <small className="sub">{fmtDateTime(o.createdAt)}</small>
               </span>
@@ -3530,6 +3622,16 @@ function StorePage({
                   {checkoutItem.coinPrice.toLocaleString("id-ID")} koin
                 </b>{" "}
                 (kurs 1 koin = Rp100). Saldo koinmu langsung terpotong saat checkout.
+                {cashbackFromCoins(checkoutItem.coinPrice) > 0 && (
+                  <>
+                    {" "}Kamu langsung mendapat{" "}
+                    <b style={{ color: "var(--accent-dark)" }}>
+                      cashback {cashbackFromCoins(checkoutItem.coinPrice).toLocaleString("id-ID")}{" "}
+                      koin (10%)
+                    </b>{" "}
+                    kembali ke saldo.
+                  </>
+                )}
                 {balance < checkoutItem.coinPrice && (
                   <>
                     {" "}Saldo kamu belum cukup — klaim koin per jam atau top up koin di
@@ -3542,6 +3644,16 @@ function StorePage({
                 Harga: <b style={{ color: "var(--text)" }}>{rupiah(checkoutItem.price)}</b>.
                 Setelah checkout, transfer manual ke KEI lalu tekan &ldquo;Saya Sudah
                 Membayar&rdquo; pada pesananmu di halaman Store ini.
+                {cashbackFromRupiah(checkoutItem.price) > 0 && (
+                  <>
+                    {" "}Setelah terkonfirmasi, kamu mendapat{" "}
+                    <b style={{ color: "var(--accent-dark)" }}>
+                      cashback {cashbackFromRupiah(checkoutItem.price).toLocaleString("id-ID")}{" "}
+                      koin (10%)
+                    </b>{" "}
+                    ke saldo koinmu.
+                  </>
+                )}
               </p>
             )}
             {checkoutError && <div className="form-error" role="alert">{checkoutError}</div>}

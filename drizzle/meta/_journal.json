@@ -85,6 +85,13 @@
       "when": 1796628641854,
       "tag": "0012_tanggal_lahir_dan_ucapan_ulang_tahun",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796628919563,
+      "tag": "0013_cashback_koin_pembelian",
+      "breakpoints": true
     }
   ]
 }
