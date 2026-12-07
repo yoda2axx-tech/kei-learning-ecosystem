@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
+<title>KEI Learning — Ecosystem</title>
+<style>
+:root{
+  --green:#16a34a;--green2:#15803d;--mint:#ecfdf3;--dark:#0f2e1c;--lime:#c9f36a;
+  --bg:#f4f7f4;--white:#fff;--text:#163023;--muted:#5d6f63;--line:#dfe9e2;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,-apple-system,"Segoe UI",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer;min-height:36px}
+:focus-visible{outline:3px solid #86d99b;outline-offset:2px}
+
+/* ---------- layout ---------- */
+.app{display:flex;min-height:100vh}
+.sidebar{width:248px;background:var(--dark);color:#fff;padding:22px 16px;position:fixed;top:0;bottom:0;left:0;z-index:40;overflow-y:auto;display:flex;flex-direction:column}
+.brand{font-size:26px;font-weight:900;padding:4px 12px 4px;letter-spacing:-.5px}
+.brand span{color:var(--lime)}
+.brandSub{font-size:11px;color:#8ea698;padding:0 12px 18px;line-height:1.5}
+.navlabel{font-size:10px;color:#8ea698;text-transform:uppercase;letter-spacing:1.4px;margin:18px 12px 7px;font-weight:700}
+.nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;color:#cbd9d0;padding:11px 12px;border-radius:10px;margin:2px 0;font-size:14.5px}
+.nav button .ic{width:20px;text-align:center;flex:none;font-size:15px}
+.nav button:hover{background:#1b4230;color:#fff}
+.nav button.active{background:#214a31;color:#fff;font-weight:700}
+.nav button b{margin-left:auto;background:#ef4444;color:#fff;border-radius:99px;padding:2px 7px;font-size:10px}
+.sideFoot{margin-top:auto;padding-top:22px}
+.downloadBox{background:#173d27;border:1px solid #27573a;border-radius:14px;padding:14px}
+.downloadBox p{margin:0 0 10px;font-size:12px;line-height:1.55;color:#b9cabf}
+.downloadBox .btn{width:100%}
+.content{margin-left:248px;width:calc(100% - 248px);min-width:0}
+.topbar{min-height:70px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 32px;position:sticky;top:0;z-index:30}
+.menuBtn{display:none;border:1px solid var(--line);background:#fff;border-radius:10px;width:42px;height:42px;font-size:19px;flex:none}
+.mobileOnly{display:none}
+.mobileNav{background:var(--dark);color:#fff;border:0;border-radius:10px;padding:10px 8px;font-weight:800;max-width:128px}
+.mobileDl{border:0;background:var(--lime);color:var(--dark);border-radius:10px;width:42px;height:42px;font-size:17px;font-weight:900;flex:none}
+.searchWrap{flex:1;max-width:420px;min-width:0}
+.search{width:100%;background:#f4f7f4;border:1px solid var(--line);padding:11px 14px;border-radius:11px;color:var(--text)}
+.search::placeholder{color:var(--muted)}
+.user{display:flex;align-items:center;gap:10px;flex:none}
+.bell{border:0;background:#f1f5f2;border-radius:10px;width:40px;height:40px;font-size:16px;position:relative}
+.bell i{position:absolute;top:7px;right:8px;width:8px;height:8px;border-radius:99px;background:#ef4444}
+.avatar{width:38px;height:38px;border-radius:12px;background:var(--green);color:#fff;display:grid;place-items:center;font-weight:900;flex:none}
+.scrim{display:none}
+
+/* ---------- pages & components ---------- */
+.page{display:none;padding:32px;max-width:1320px;margin:auto}
+.page.active{display:block;animation:fade .25s ease}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.page.active{animation:none}html{scroll-behavior:auto}}
+.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:1.4px;color:var(--green2);font-weight:900}
+.title{font-size:36px;letter-spacing:-1.2px;margin:8px 0;line-height:1.12}
+.sub{color:var(--muted);line-height:1.6}
+h2.section{margin:36px 0 4px;font-size:22px;letter-spacing:-.4px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:22px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:17px;padding:20px}
+.card h2,.card h3{margin:10px 0 6px}
+.btn{border:0;border-radius:10px;padding:11px 16px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.primary{background:var(--green);color:#fff}
+.primary:hover{background:var(--green2)}
+.outline{background:#fff;border:1px solid var(--line);color:var(--text)}
+.outline:hover{border-color:#b9d2c0;background:var(--mint)}
+.soft{background:var(--mint);color:var(--green2)}
+.limeBtn{background:var(--lime);color:var(--dark)}
+.pill{display:inline-block;background:#eaf8ee;color:var(--green2);font-size:10px;font-weight:900;letter-spacing:.6px;border-radius:99px;padding:6px 9px}
+.progress{height:9px;background:#e3eee6;border-radius:99px;overflow:hidden}
+.progress span{display:block;height:100%;background:var(--green);border-radius:99px}
+.hero{background:linear-gradient(135deg,#e6f7eb,#fff);border:1px solid #d7e9dc;border-radius:24px;padding:34px;display:grid;grid-template-columns:1.4fr .6fr;gap:26px}
+.hero h1{font-size:46px;line-height:1.04;letter-spacing:-2px;margin:12px 0}
+.hero h1 em{font-style:normal;color:var(--green)}
+.heroBtns{display:flex;gap:10px;margin-top:24px;flex-wrap:wrap}
+.heroStat{background:var(--dark);color:#fff;border-radius:18px;padding:24px;align-self:start}
+.heroStat .big{font-size:36px;font-weight:900;margin:4px 0 14px}
+.heroStat small{color:#b9cabf;letter-spacing:1px;font-size:10.5px;font-weight:700}
+.heroStat hr{border:0;border-top:1px solid #31563f;margin:16px 0}
+.heroStat .pct{font-size:24px;font-weight:900;margin:4px 0 8px}
+.heroStat .progress{background:#27573a}
+.heroStat .progress span{background:var(--lime)}
+.heroStat p{color:#b9cabf;margin:10px 0 0}
+.featureMap{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:18px}
+.feature{background:#fff;border:1px solid var(--line);border-radius:14px;padding:17px;text-align:left;width:100%;color:var(--text)}
+.feature:hover{border-color:#b9d2c0;background:#fbfefb}
+.feature b{display:block;margin-bottom:7px;font-size:15px}
+.feature small{color:var(--muted);line-height:1.5;font-size:13px}
+
+/* courses */
+.course{overflow:hidden;padding:0;text-align:left;width:100%;color:var(--text)}
+.course:hover{box-shadow:0 12px 30px rgba(23,48,34,.08)}
+.cover{height:125px;background:linear-gradient(135deg,#d8f7df,#f4fff6);display:flex;align-items:flex-end;padding:18px;color:var(--green2);font-size:42px;font-weight:900;letter-spacing:-1px}
+.course .body{padding:18px}
+.course h3{margin:10px 0 4px;font-size:18px}
+.price{font-weight:900;font-size:17px;margin-top:12px}
+.emptyNote{display:none;margin-top:22px}
+
+/* community */
+.stat b{font-size:22px;display:block}
+.stat small{color:var(--muted)}
+.post{display:flex;gap:12px}
+.post textarea{flex:1;width:100%;min-height:80px;border:1px solid var(--line);border-radius:12px;padding:12px;resize:vertical}
+.postRow{text-align:right;margin-top:8px}
+.feed{margin-top:6px}
+.feedItem{background:#fff;border:1px solid var(--line);border-radius:16px;padding:17px;margin:12px 0}
+.feedItem p{line-height:1.6;margin:12px 0 4px;overflow-wrap:anywhere}
+.meta{display:flex;gap:10px;align-items:center}
+.meta small{color:var(--muted)}
+.actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.actions button{border:0;background:#f1f5f2;border-radius:8px;padding:8px 12px;color:#43564a;font-weight:700}
+.actions button.liked{background:var(--mint);color:var(--green2)}
+
+/* chat */
+.chat{display:grid;grid-template-columns:280px 1fr;height:600px;background:#fff;border:1px solid var(--line);border-radius:17px;overflow:hidden;margin-top:20px}
+.chatList{border-right:1px solid var(--line);overflow-y:auto}
+.chatItem{display:flex;gap:11px;align-items:center;padding:14px 15px;border:0;border-bottom:1px solid #edf2ee;background:#fff;width:100%;text-align:left;color:var(--text)}
+.chatItem:hover,.chatItem.sel{background:var(--mint)}
+.chatItem .avatar{width:36px;height:36px;border-radius:11px;font-size:14px}
+.chatItem small{color:var(--muted);display:block;margin-top:2px}
+.chatMain{display:flex;flex-direction:column;min-width:0}
+.chatHead{padding:16px 18px;border-bottom:1px solid var(--line);font-weight:900}
+.messages{flex:1;padding:20px;overflow-y:auto;background:#f8faf8}
+.bubble{max-width:68%;padding:11px 14px;border-radius:15px;margin:8px 0;background:#fff;border:1px solid var(--line);line-height:1.55;overflow-wrap:anywhere;width:fit-content}
+.bubble.me{margin-left:auto;background:var(--green);color:#fff;border:0}
+.chatInput{display:flex;gap:8px;padding:13px;border-top:1px solid var(--line)}
+.chatInput input{flex:1;min-width:0;border:1px solid var(--line);border-radius:10px;padding:11px}
+
+/* voucher / referral */
+.voucher{background:linear-gradient(135deg,#123322,#1c5a38);color:#fff;border-radius:18px;padding:25px}
+.voucher h2{margin:12px 0 4px}
+.voucher code{display:block;background:#fff;color:var(--dark);padding:14px;border-radius:10px;font-size:20px;font-weight:900;letter-spacing:2px;margin:18px 0;text-align:center}
+.field{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px;margin:8px 0 14px;background:#fff;color:var(--text)}
+label{font-weight:700;font-size:14px}
+.refbox{background:#f0fdf4;border:1px dashed #80c995;border-radius:14px;padding:18px;margin-top:12px}
+.refcode{font-size:24px;font-weight:900;color:var(--green2);letter-spacing:1px}
+.bigNum{font-size:34px;font-weight:900;color:var(--green2)}
+.card hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+
+/* feedback / mentor */
+.wide{max-width:800px;margin-top:20px}
+textarea.field{min-height:140px;resize:vertical}
+.mentorCard .sub{margin:12px 0 16px}
+
+/* swot */
+.swot{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:22px}
+.swotBox{border-radius:16px;padding:20px;color:#173022}
+.swotBox.s{background:#e7f8ec;border:1px solid #b8dfc3}
+.swotBox.w{background:#fff4e5;border:1px solid #f3d29a}
+.swotBox.o{background:#e9f2ff;border:1px solid #b9d2fa}
+.swotBox.t{background:#ffecef;border:1px solid #f4b8c5}
+.swotBox h3{margin:0 0 8px}
+.swotBox ul{padding-left:20px;line-height:1.75;margin:0}
+.tableWrap{margin-top:18px;border:1px solid var(--line);border-radius:15px;overflow:hidden;background:#fff}
+.table{width:100%;border-collapse:collapse}
+.table th,.table td{padding:13px 15px;text-align:left;border-bottom:1px solid var(--line);font-size:13.5px;line-height:1.5;vertical-align:top}
+.table th{background:#f2f7f3}
+.table tr:last-child td{border-bottom:0}
+.table td:first-child{color:var(--muted);font-weight:700;width:44px}
+
+/* modal & toast */
+.modal{display:none;position:fixed;inset:0;background:rgba(11,33,21,.55);z-index:100;align-items:center;justify-content:center;padding:20px}
+.modal.show{display:flex}
+.modalBox{background:#fff;border-radius:18px;padding:25px;width:min(520px,100%);max-height:88vh;overflow-y:auto}
+.modalHead{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.modalHead h2{margin:0}
+.close{border:0;background:#f1f5f2;border-radius:9px;width:38px;height:38px;font-size:18px;flex:none}
+.toast{position:fixed;right:22px;bottom:22px;left:auto;max-width:min(420px,calc(100vw - 44px));background:var(--dark);color:#fff;padding:14px 18px;border-radius:12px;display:none;z-index:200;box-shadow:0 14px 34px rgba(15,46,28,.3);line-height:1.5}
+.toast.show{display:block}
+
+/* ---------- responsive ---------- */
+@media(max-width:1020px){
+  .grid,.featureMap{grid-template-columns:1fr 1fr}
+  .grid4{grid-template-columns:1fr 1fr}
+  .hero{grid-template-columns:1fr}
+}
+@media(max-width:820px){
+  .sidebar{display:none}
+  .scrim{display:none}
+  .mobileOnly{display:block}
+  .content{margin-left:0;width:100%}
+  .menuBtn{display:none}
+  .topbar{padding:10px 16px;flex-wrap:wrap}
+  .searchWrap{order:5;flex-basis:100%;max-width:none}
+  .user{margin-left:auto}
+  .page{padding:22px 16px 40px}
+  .title{font-size:30px}
+  .hero{padding:24px}
+  .hero h1{font-size:36px}
+  .chat{grid-template-columns:1fr;height:auto}
+  .chatList{display:flex;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line)}
+  .chatItem{width:auto;border:1px solid var(--line);border-radius:99px;margin:8px 0 8px 8px;padding:7px 13px 7px 8px}
+  .chatItem small{display:none}
+  .chatItem .avatar{width:28px;height:28px;border-radius:99px;font-size:12px}
+  .messages{min-height:280px;max-height:46vh}
+  .bubble{max-width:86%}
+}
+@media(max-width:560px){
+  .grid,.featureMap,.swot{grid-template-columns:1fr}
+  .grid4{grid-template-columns:1fr 1fr}
+  .user b{display:none}
+  .searchWrap{max-width:none}
+  .heroBtns .btn{flex:1}
+  /* TOWS table becomes stacked rows */
+  .table thead{display:none}
+  .table,.table tbody,.table tr,.table td{display:block;width:100%}
+  .table tr{border-bottom:1px solid var(--line);padding:12px 15px}
+  .table tr:last-child{border-bottom:0}
+  .table td{border:0;padding:2px 0}
+  .table td:first-child{width:auto}
+  .table td:nth-child(2){font-size:15px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+
+<aside class="sidebar" id="sidebar" aria-label="Navigasi utama">
+  <div class="brand">KEI<span>.</span></div>
+  <div class="brandSub">Komunitas Excel Indonesia <br>Learning Ecosystem</div>
+  <nav class="nav" id="mainNav">
+    <div class="navlabel">Main</div>
+    <button class="active" data-page="home" onclick="go('home',this)"><span class="ic">⌂</span>Beranda</button>
+    <button data-page="learning" onclick="go('learning',this)"><span class="ic">▣</span>Learning</button>
+    <button data-page="community" onclick="go('community',this)"><span class="ic">♟</span>Community</button>
+    <button data-page="chat" onclick="go('chat',this)"><span class="ic">✉</span>Pesan<b>3</b></button>
+    <button data-page="live" onclick="go('live',this)"><span class="ic">●</span>Live Class</button>
+    <div class="navlabel">Growth</div>
+    <button data-page="voucher" onclick="go('voucher',this)"><span class="ic">◇</span>Voucher &amp; Reward</button>
+    <button data-page="referral" onclick="go('referral',this)"><span class="ic">↗</span>Referral</button>
+    <button data-page="cert" onclick="go('cert',this)"><span class="ic">🏆</span>Certification</button>
+    <div class="navlabel">Support</div>
+    <button data-page="feedback" onclick="go('feedback',this)"><span class="ic">♡</span>Feedback KEI</button>
+    <button data-page="mentor" onclick="go('mentor',this)"><span class="ic">♧</span>Mentor Pool</button>
+    <button data-page="corporate" onclick="go('corporate',this)"><span class="ic">▤</span>Corporate</button>
+    <div class="navlabel">Strategy</div>
+    <button data-page="swot" onclick="go('swot',this)"><span class="ic">◎</span>KEI Strategy</button>
+  </nav>
+  <div class="sideFoot">
+    <div class="downloadBox">
+      <p>Website ini satu file HTML mandiri. Kalau sudah pas, unduh kodenya dan pindahkan ke server sendiri.</p>
+      <button class="btn limeBtn" onclick="downloadCode()">⬇ Download Kode HTML</button>
+    </div>
+  </div>
+</aside>
+<div class="scrim" id="scrim" onclick="toggleSidebar(false)"></div>
+
+<section class="content">
+<header class="topbar">
+  <select class="mobileOnly mobileNav" id="mobileNav" aria-label="Menu navigasi" onchange="go(this.value)">
+    <option value="home">☰ Beranda</option>
+    <option value="learning">Learning</option>
+    <option value="community">Community</option>
+    <option value="chat">Pesan</option>
+    <option value="live">Live Class</option>
+    <option value="voucher">Voucher &amp; Reward</option>
+    <option value="referral">Referral</option>
+    <option value="cert">Certification</option>
+    <option value="feedback">Feedback KEI</option>
+    <option value="mentor">Mentor Pool</option>
+    <option value="corporate">Corporate</option>
+    <option value="swot">KEI Strategy</option>
+  </select>
+  <div class="searchWrap">
+    <input class="search" id="searchInput" type="search" placeholder="⌕  Cari kelas, mentor, komunitas…" aria-label="Cari kelas">
+  </div>
+  <div class="user">
+    <button class="mobileOnly mobileDl" onclick="downloadCode()" aria-label="Download kode HTML" title="Download kode HTML">⬇</button>
+    <button class="bell" onclick="toast('3 pesan baru menunggu di menu Pesan')" aria-label="Notifikasi">🔔<i></i></button>
+    <div class="avatar">A</div><b>Alam</b>
+  </div>
+</header>
+
+<!-- ============ BERANDA ============ -->
+<main id="home" class="page active">
+  <div class="hero">
+    <div>
+      <div class="eyebrow">KEI Learning Ecosystem</div>
+      <h1>Belajar. Terhubung. Berkembang. <em>Buktikan.</em></h1>
+      <p class="sub">Satu platform untuk course, komunitas, mentor, live class, project, certification, reward, referral dan komunikasi langsung dengan KEI Learning.</p>
+      <div class="heroBtns">
+        <button class="btn primary" onclick="go('learning')">Mulai Belajar</button>
+        <button class="btn outline" onclick="go('community')">Masuk Community</button>
+      </div>
+    </div>
+    <div class="heroStat">
+      <small>LEARNING STREAK</small>
+      <div class="big">12 Hari 🔥</div>
+      <hr>
+      <small>COURSE PROGRESS</small>
+      <div class="pct">72%</div>
+      <div class="progress"><span style="width:72%"></span></div>
+      <p>Excel Intermediate</p>
+    </div>
+  </div>
+
+  <h2 class="section">Semua kebutuhanmu dalam satu tempat</h2>
+  <div class="featureMap">
+    <button class="feature" onclick="go('learning')"><b>📚 Learning Path</b><small>Excel Fundamental → Basic → Intermediate → Advanced, plus tematik &amp; profession.</small></button>
+    <button class="feature" onclick="go('community')"><b>👥 Community</b><small>Diskusi, study group, sharing, mentoring, alumni dan networking daerah.</small></button>
+    <button class="feature" onclick="go('chat')"><b>💬 Direct Message</b><small>Kirim pesan antar member, mentor, dan team KEI.</small></button>
+    <button class="feature" onclick="go('live')"><b>🎥 Live Class</b><small>Webinar, workshop dan live learning dengan mentor.</small></button>
+    <button class="feature" onclick="go('voucher')"><b>🎁 Reward &amp; Voucher</b><small>Klaim voucher, redeem kode, badge, hadiah dan benefit member.</small></button>
+    <button class="feature" onclick="go('referral')"><b>🤝 Referral &amp; Partner</b><small>Referral member, affiliate, partner regional dan peluang kolaborasi.</small></button>
+    <button class="feature" onclick="go('learning')"><b>📝 Mini Project</b><small>Praktik berbasis kasus, portfolio dan pengujian kemampuan.</small></button>
+    <button class="feature" onclick="go('cert')"><b>🏆 Certification</b><small>Assessment dan bukti kompetensi berdasarkan learning path.</small></button>
+    <button class="feature" onclick="go('feedback')"><b>♡ Feedback KEI</b><small>Masukan langsung untuk kurikulum, mentor, LMS, layanan dan produk.</small></button>
+  </div>
+</main>
+
+<!-- ============ LEARNING ============ -->
+<main id="learning" class="page">
+  <div class="eyebrow">Learning Center</div>
+  <h1 class="title">Temukan skill berikutnya.</h1>
+  <p class="sub">Kursus satuan, bundling, rekaman workshop dan program berbasis profesi.</p>
+  <div class="grid" id="courseGrid">
+    <button class="card course" data-title="Excel Fundamental" data-level="BEGINNER" data-desc="27 video • Practice file • Assessment • Certificate" data-price="Rp35.000">
+      <span class="cover">01</span><span class="body" style="display:block"><span class="pill">BEGINNER</span><h3>Excel Fundamental</h3><span class="sub">27 video • Practice • Assessment</span><span class="price" style="display:block">Rp35.000</span></span>
+    </button>
+    <button class="card course" data-title="Excel for Work" data-level="INTERMEDIATE" data-desc="Formula, data preparation &amp; case study untuk pekerjaan sehari-hari." data-price="Rp75.000">
+      <span class="cover">02</span><span class="body" style="display:block"><span class="pill">INTERMEDIATE</span><h3>Excel for Work</h3><span class="sub">Formula, data preparation &amp; case</span><span class="price" style="display:block">Rp75.000</span></span>
+    </button>
+    <button class="card course" data-title="Excel for HRD" data-level="PROFESSION" data-desc="Studi kasus kebutuhan HR: rekap absensi, payroll, dan laporan karyawan." data-price="Rp99.000">
+      <span class="cover">03</span><span class="body" style="display:block"><span class="pill">PROFESSION</span><h3>Excel for HRD</h3><span class="sub">Studi kasus kebutuhan HR</span><span class="price" style="display:block">Rp99.000</span></span>
+    </button>
+    <button class="card course" data-title="Power BI" data-level="DATA" data-desc="Dashboard &amp; visual analytics. Segera hadir di KEI Learning." data-price="Coming soon">
+      <span class="cover">04</span><span class="body" style="display:block"><span class="pill">DATA</span><h3>Power BI</h3><span class="sub">Dashboard &amp; visual analytics</span><span class="price" style="display:block">Coming soon</span></span>
+    </button>
+    <button class="card course" data-title="SQL for Professional" data-level="DATA" data-desc="Query &amp; data analysis. Segera hadir di KEI Learning." data-price="Coming soon">
+      <span class="cover">05</span><span class="body" style="display:block"><span class="pill">DATA</span><h3>SQL for Professional</h3><span class="sub">Query &amp; data analysis</span><span class="price" style="display:block">Coming soon</span></span>
+    </button>
+    <button class="card course" data-title="Excel Career Bundle" data-level="BUNDLE" data-desc="Learning path lengkap + assessment + certification pathway." data-price="Rp199.000">
+      <span class="cover">06</span><span class="body" style="display:block"><span class="pill">BUNDLE</span><h3>Excel Career Bundle</h3><span class="sub">Learning path + assessment</span><span class="price" style="display:block">Rp199.000</span></span>
+    </button>
+  </div>
+  <div class="card emptyNote" id="courseEmpty">
+    <b>Kelas tidak ditemukan.</b>
+    <p class="sub" style="margin:6px 0 0">Coba kata kunci lain, atau kosongkan pencarian untuk melihat semua kelas.</p>
+  </div>
+</main>
+
+<!-- ============ COMMUNITY ============ -->
+<main id="community" class="page">
+  <div class="eyebrow">KEI Community</div>
+  <h1 class="title">Ruang belajar bersama.</h1>
+  <p class="sub">Diskusi, berbagi ilmu, mencari mentor, mini project dan networking.</p>
+  <div class="grid4">
+    <div class="card stat"><b>👥 12.480</b><small>Member</small></div>
+    <div class="card stat"><b>🟢 326</b><small>Online</small></div>
+    <div class="card stat"><b>🎓 84</b><small>Mentor</small></div>
+    <div class="card stat"><b>📍 18</b><small>Regional</small></div>
+  </div>
+  <div class="card" style="margin-top:20px">
+    <div class="post">
+      <div class="avatar">A</div>
+      <div style="flex:1;min-width:0">
+        <textarea id="postText" placeholder="Bagikan pertanyaan, tips Excel, atau ide project…" aria-label="Tulis posting community"></textarea>
+        <div class="postRow"><button class="btn primary" onclick="postCommunity()">Post ke Community</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="feed" id="feed">
+    <div class="feedItem">
+      <div class="meta"><div class="avatar">R</div><div><b>Rizky — Excel Enthusiast</b><br><small>10 menit lalu • #excel</small></div></div>
+      <p>Teman-teman, ada yang punya cara paling efektif untuk membuat dashboard KPI otomatis?</p>
+      <div class="actions">
+        <button onclick="toggleLike(this)">♡ <span>24</span></button>
+        <button onclick="focusComposer()">💬 8</button>
+        <button onclick="toast('Tautan posting disalin — siap dibagikan')">↗ Share</button>
+      </div>
+    </div>
+    <div class="feedItem">
+      <div class="meta"><div class="avatar">S</div><div><b>Sari — Mentor Excel</b><br><small>1 jam lalu • #tips</small></div></div>
+      <p>Tips hari ini: sebelum membuat PivotTable, pastikan data sumbermu rapi — satu baris header, tidak ada sel kosong di tengah, dan format tanggal konsisten. Hasilnya jauh lebih bersih.</p>
+      <div class="actions">
+        <button onclick="toggleLike(this)">♡ <span>57</span></button>
+        <button onclick="focusComposer()">💬 12</button>
+        <button onclick="toast('Tautan posting disalin — siap dibagikan')">↗ Share</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ============ PESAN ============ -->
+<main id="chat" class="page">
+  <div class="eyebrow">Messaging</div>
+  <h1 class="title">Pesan &amp; komunikasi.</h1>
+  <p class="sub">Hubungi member, mentor, atau team KEI tanpa keluar dari platform.</p>
+  <div class="chat">
+    <div class="chatList" id="chatList">
+      <button class="chatItem sel" data-name="Sari — Mentor Excel" data-hello="Halo Alam 👋 Ada yang bisa saya bantu terkait Excel?"><span class="avatar">S</span><span><b>Sari</b><small>Mentor Excel</small></span></button>
+      <button class="chatItem" data-name="KEI Learning Team" data-hello="Halo, ini Team KEI Learning. Ada yang bisa kami bantu?"><span class="avatar">K</span><span><b>KEI Team</b><small>Customer Support</small></span></button>
+      <button class="chatItem" data-name="Budi — Community" data-hello="Hai Alam, jadi ikut study group minggu ini?"><span class="avatar">B</span><span><b>Budi</b><small>Member</small></span></button>
+      <button class="chatItem" data-name="Regional Semarang" data-hello="Selamat datang di grup Regional Semarang 📍"><span class="avatar">📍</span><span><b>Regional Semarang</b><small>Community</small></span></button>
+    </div>
+    <div class="chatMain">
+      <div class="chatHead" id="chatHead">Sari — Mentor Excel</div>
+      <div class="messages" id="messages">
+        <div class="bubble">Halo Alam 👋 Ada yang bisa saya bantu terkait Excel?</div>
+        <div class="bubble me">Aku mau tanya tentang dashboard KPI.</div>
+        <div class="bubble">Boleh. Kirim contoh datanya, nanti kita bahas.</div>
+      </div>
+      <div class="chatInput">
+        <input id="chatInput" placeholder="Tulis pesan…" aria-label="Tulis pesan">
+        <button class="btn primary" onclick="sendChat()">Kirim</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ============ LIVE CLASS ============ -->
+<main id="live" class="page">
+  <div class="eyebrow">Live Learning</div>
+  <h1 class="title">Belajar secara langsung.</h1>
+  <p class="sub">Webinar gratis, workshop dan live class dengan mentor.</p>
+  <div class="grid">
+    <div class="card"><span class="pill">LIVE • 19:00</span><h2>Excel Dashboard for Work</h2><p class="sub">Mentor: Sari • 482 peserta terdaftar</p><button class="btn primary" onclick="joinLive(this,'Live Class Excel Dashboard for Work')">Daftar Gratis</button></div>
+    <div class="card"><span class="pill">WEBINAR</span><h2>Excel untuk Jobseeker</h2><p class="sub">Materi gratis + promo course setelah webinar.</p><button class="btn primary" onclick="joinLive(this,'Webinar Excel untuk Jobseeker')">Ikut Webinar</button></div>
+    <div class="card"><span class="pill">REPLAY</span><h2>Data Preparation in Excel</h2><p class="sub">7 workshop rekaman tersedia.</p><button class="btn outline" onclick="go('learning')">Lihat Replay</button></div>
+  </div>
+</main>
+
+<!-- ============ VOUCHER ============ -->
+<main id="voucher" class="page">
+  <div class="eyebrow">Voucher &amp; Reward</div>
+  <h1 class="title">Dapatkan benefit lebih banyak.</h1>
+  <p class="sub">Klaim kode voucher, redeem promo, kumpulkan badge dan gunakan reward untuk pembelian berikutnya.</p>
+  <div class="grid">
+    <div class="voucher">
+      <span class="pill" style="background:#fff;color:var(--green2)">ACTIVE</span>
+      <h2>WELCOME20</h2>
+      <p style="margin:0;color:#cfe6d6">Diskon 20% untuk course pertama.</p>
+      <code>KEI-WELCOME20</code>
+      <button class="btn limeBtn" onclick="redeem('KEI-WELCOME20')">Redeem Code</button>
+    </div>
+    <div class="card">
+      <h3>🎁 Punya kode voucher?</h3>
+      <p class="sub">Masukkan kode yang kamu dapat dari KEI, mentor, event atau partner.</p>
+      <input id="voucherInput" class="field" placeholder="Contoh: KEI-OCT26" aria-label="Kode voucher">
+      <button class="btn primary" onclick="redeem(document.getElementById('voucherInput').value)">Klaim Voucher</button>
+    </div>
+    <div class="card">
+      <h3>🏅 My Rewards</h3>
+      <p class="sub">Badge: <b>3</b><br>Points: <b>1.250</b><br>Voucher: <b id="voucherCount">2</b></p>
+      <button class="btn outline" onclick="toast('Reward center: 3 badge, 1.250 points, dan voucher aktifmu ada di halaman ini')">Lihat Reward</button>
+    </div>
+  </div>
+</main>
+
+<!-- ============ REFERRAL ============ -->
+<main id="referral" class="page">
+  <div class="eyebrow">Referral Program</div>
+  <h1 class="title">Ajak teman, tumbuh bersama.</h1>
+  <p class="sub">Bagikan kode referral untuk mengajak peserta baru. Member mendapat benefit, KEI mendapat channel akuisisi baru.</p>
+  <div class="grid">
+    <div class="card">
+      <h3>Kode Referral Kamu</h3>
+      <div class="refbox">
+        <div class="refcode">KEI-ALAM26</div>
+        <p class="sub">Referral berhasil: <b>17 orang</b></p>
+        <button class="btn primary" onclick="copyRef()">Copy Referral Link</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>🎁 Benefit</h3>
+      <p class="sub">Temanmu mendapatkan diskon pendaftaran. Kamu mendapatkan points / voucher setelah transaksi tervalidasi.</p>
+    </div>
+    <div class="card">
+      <h3>📊 Performance</h3>
+      <div class="bigNum">17</div>
+      <span class="sub">referral sukses</span>
+      <hr>
+      <b>Rp 425.000</b><br><small class="sub">estimated reward</small>
+    </div>
+  </div>
+</main>
+
+<!-- ============ CERTIFICATION ============ -->
+<main id="cert" class="page">
+  <div class="eyebrow">Certification</div>
+  <h1 class="title">Belajar → Assessment → Certified.</h1>
+  <p class="sub">Certification pathway menjadi bukti kompetensi setelah menyelesaikan pembelajaran dan assessment.</p>
+  <div class="grid">
+    <div class="card"><span class="pill">LEVEL 1</span><h2>Excel Fundamental</h2><p class="sub">Foundation competency</p><button class="btn primary" onclick="openInfo('Assessment Level 1 — Excel Fundamental','Uji kompetensi dasar: navigasi workbook, format data, formula dasar, dan pengolahan tabel sederhana. Selesaikan course Excel Fundamental dulu, lalu kerjakan assessment untuk mendapatkan sertifikat Level 1.')">Lihat Assessment</button></div>
+    <div class="card"><span class="pill">LEVEL 2</span><h2>Excel Intermediate</h2><p class="sub">Work-ready competency</p><button class="btn primary" onclick="openInfo('Assessment Level 2 — Excel Intermediate','Uji kesiapan kerja: formula lanjutan, PivotTable, data preparation, dan studi kasus pekerjaan nyata. Lulus Level 2 berarti kompetensimu siap dibuktikan ke perusahaan.')">Lihat Assessment</button></div>
+    <div class="card"><span class="pill">LEVEL 3</span><h2>Excel Advanced</h2><p class="sub">Advanced competency</p><button class="btn primary" onclick="openInfo('Assessment Level 3 — Excel Advanced','Uji kompetensi lanjutan: dashboard, automasi, analisis data kompleks, dan mini project berbasis kasus industri.')">Lihat Assessment</button></div>
+  </div>
+</main>
+
+<!-- ============ FEEDBACK ============ -->
+<main id="feedback" class="page">
+  <div class="eyebrow">Direct Feedback</div>
+  <h1 class="title">Bantu KEI jadi lebih baik.</h1>
+  <p class="sub">Kirim masukan langsung ke team KEI. Feedback dapat diberi kategori dan status tindak lanjut.</p>
+  <div class="card wide">
+    <label for="fbCat">Kategori</label>
+    <select id="fbCat" class="field">
+      <option>Kurikulum</option><option>Mentor</option><option>LMS / Website</option>
+      <option>Course / Produk</option><option>Community</option>
+      <option>Customer Service</option><option>Ide / Feature Request</option>
+    </select>
+    <label for="fbText">Feedback</label>
+    <textarea id="fbText" class="field" placeholder="Apa yang perlu diperbaiki atau dikembangkan?"></textarea>
+    <button class="btn primary" onclick="submitFeedback()">Kirim Feedback ke Team KEI</button>
+  </div>
+  <div id="feedbackList">
+    <div class="card wide">
+      <b>Status feedback</b>
+      <p class="sub">#FB-20261023-014 — <span class="pill">UNDER REVIEW</span></p>
+      <p style="margin:0">Kamu menyarankan penambahan practice case untuk Excel Intermediate.</p>
+    </div>
+  </div>
+</main>
+
+<!-- ============ MENTOR ============ -->
+<main id="mentor" class="page">
+  <div class="eyebrow">Talent Pool</div>
+  <h1 class="title">Temukan mentor.</h1>
+  <p class="sub">Direktori mentor berdasarkan skill, profesi dan regional. Member juga dapat mendaftar menjadi calon mentor.</p>
+  <div class="grid">
+    <div class="card mentorCard">
+      <div class="meta"><div class="avatar">S</div><div><b>Sari Putri</b><br><small>Excel • Data • Jakarta</small></div></div>
+      <p class="sub">4.9 ⭐ • 126 sesi mentoring</p>
+      <button class="btn primary" onclick="requestMentor(this,'Sari Putri')">Request Mentor</button>
+    </div>
+    <div class="card mentorCard">
+      <div class="meta"><div class="avatar">D</div><div><b>Dimas</b><br><small>Excel • Finance • Semarang</small></div></div>
+      <p class="sub">4.8 ⭐ • 84 sesi mentoring</p>
+      <button class="btn primary" onclick="requestMentor(this,'Dimas')">Request Mentor</button>
+    </div>
+    <div class="card mentorCard">
+      <h3 style="margin-top:0">🚀 Become a Mentor</h3>
+      <p class="sub">Punya skill dan ingin berkontribusi? Masuk ke talent pool KEI.</p>
+      <button class="btn outline" onclick="openInfo('Daftar Jadi Mentor KEI','Isi profil talent pool: skill utama, profesi, regional, dan pengalaman mengajar. Team KEI akan memverifikasi kompetensi sebelum profilmu tampil di direktori mentor.')">Daftar Mentor</button>
+    </div>
+  </div>
+</main>
+
+<!-- ============ CORPORATE ============ -->
+<main id="corporate" class="page">
+  <div class="eyebrow">KEI for Business</div>
+  <h1 class="title">Learning untuk organisasi.</h1>
+  <p class="sub">In-house training, mentor regional, studi kasus industri dan program pengembangan kompetensi.</p>
+  <div class="grid">
+    <div class="card"><h2>In-House Training</h2><p class="sub">Training Excel sesuai kebutuhan perusahaan.</p><button class="btn primary" onclick="openInfo('Request Proposal In-House Training','Ceritakan kebutuhan timmu: jumlah peserta, level kemampuan, dan topik yang dibutuhkan. Team KEI menyusun proposal training yang disesuaikan dengan pekerjaan nyata di perusahaanmu.')">Request Proposal</button></div>
+    <div class="card"><h2>Industry Case</h2><p class="sub">Materi disusun berdasarkan kebutuhan pekerjaan nyata.</p><button class="btn outline" onclick="openInfo('Industry Case','Studi kasus dari berbagai industri — HR, Finance, Admin, Sales — dipakai sebagai bahan praktik dan mini project, supaya skill yang dipelajari langsung terpakai di tempat kerja.')">Explore Case</button></div>
+    <div class="card"><h2>Regional Mentor</h2><p class="sub">Akses mentor berdasarkan kompetensi dan lokasi.</p><button class="btn outline" onclick="go('mentor')">Cari Mentor</button></div>
+  </div>
+</main>
+
+<!-- ============ STRATEGY / SWOT ============ -->
+<main id="swot" class="page">
+  <div class="eyebrow">KEI Strategy Hub</div>
+  <h1 class="title">SWOT → Product → Feature.</h1>
+  <p class="sub">Ekosistem ini menerjemahkan SWOT dan 23 strategi TOWS KEI menjadi fitur digital.</p>
+  <div class="swot">
+    <div class="swotBox s"><h3>Strength</h3><ul>
+      <li>500rb++ social media followers</li><li>Brand kuat pada Excel</li>
+      <li>Portofolio perusahaan/BUMN</li><li>Ekosistem komunitas Telegram</li>
+      <li>Kursus satuan &amp; materi gratis</li></ul></div>
+    <div class="swotBox w"><h3>Weakness</h3><ul>
+      <li>Ketersediaan mentor</li><li>Man power &amp; digital marketing</li>
+      <li>Infrastruktur LMS</li><li>Variasi produk</li>
+      <li>Fitur voucher/affiliate/manual registration</li><li>Kurikulum usang</li></ul></div>
+    <div class="swotBox o"><h3>Opportunity</h3><ul>
+      <li>Pasar pengguna Excel luas</li><li>Akses belajar digital mudah</li>
+      <li>Harga ekonomis</li><li>Mentor tersebar di Indonesia</li>
+      <li>Networking daerah</li></ul></div>
+    <div class="swotBox t"><h3>Threat</h3><ul>
+      <li>Creator gratis di YouTube</li><li>Entry barrier kompetitor rendah</li>
+      <li>Harga &amp; kualitas pesaing</li><li>Switching cost rendah</li>
+      <li>Brand/social media belum maksimal</li></ul></div>
+  </div>
+
+  <h2 class="section">23 strategi TOWS yang diterjemahkan ke platform</h2>
+  <div class="tableWrap">
+    <table class="table">
+      <thead><tr><th>#</th><th>Strategi</th><th>Implementasi pada platform</th></tr></thead>
+      <tbody id="towsBody"></tbody>
+    </table>
+  </div>
+</main>
+
+</section>
+</div>
+
+<!-- modal -->
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modalBox">
+    <div class="modalHead"><h2 id="modalTitle">Judul</h2><button class="close" onclick="closeModal()" aria-label="Tutup">×</button></div>
+    <p class="sub" id="modalBody"></p>
+    <div id="modalExtra"></div>
+    <button class="btn primary" id="modalAction" style="width:100%;margin-top:14px" onclick="closeModal()">Tutup</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+var tows=[
+["Talent Pooling","Follower database + mentor recruitment + talent profile."],
+["Webinar Gratis","Live webinar sebagai funnel awareness → course."],
+["Excel Tematik","Course berdasarkan profesi: HR, Finance, Admin, Sales."],
+["In-House Training","Corporate request + regional mentor matching."],
+["Komunitas Belajar Excel Gratis","Community feed, study group, mentoring & regional rooms."],
+["Kursus Excel Satuan","Course catalog + bundling + repeat purchase."],
+["Kemitraan Strategis Daerah","Partner portal, event, sponsor & regional activation."],
+["Jaringan Mentor Nasional","Mentor directory + skill verification + matching."],
+["Pemasaran Digital","Landing page, campaign tracking, leads & content funnel."],
+["Modernisasi LMS","Learning dashboard, video delivery, progress & performance."],
+["Learning Path Excel","Level 1 → 5 + recommended next course."],
+["Sales & Registrasi Otomatis","Checkout, voucher, referral, affiliate & registration."],
+["Revitalisasi Kurikulum","Feedback loop + industry case + curriculum versioning."],
+["Brand & Konten Edukasi","Social content hub, portfolio, testimonial & success story."],
+["Produk Berbasis Studi Kasus","Mini project, portfolio submission & assessment."],
+["Loyalitas melalui Komunitas","Alumni, exclusive content, benefits & referral."],
+["Bundling & Repeat Purchase","Bundle, upsell, discount lanjutan & loyalty points."],
+["Portofolio & Testimoni","Showcase alumni, mentor, corporate projects & outcomes."],
+["Efisiensi Produk & Mentor","Demand validation + mentor pool + priority roadmap."],
+["Marketing & Brand Activation","Campaign calendar + webinar + community activation."],
+["Stabilitas LMS & Sistem Penjualan","Technical monitoring + transaction automation."],
+["Pembaruan Kurikulum & Diferensiasi","Benchmarking + practice + project-based learning."],
+["Retensi Pelanggan Digital","CRM, alumni follow-up, loyalty, referral & personalized offer."]
+];
+document.getElementById("towsBody").innerHTML=tows.map(function(x,i){
+  return "<tr><td>"+(i+1)+"</td><td><b>"+x[0]+"</b></td><td>"+x[1]+"</td></tr>";
+}).join("");
+
+function go(id,el){
+  document.querySelectorAll(".page").forEach(function(p){p.classList.remove("active")});
+  document.getElementById(id).classList.add("active");
+  document.querySelectorAll(".nav button").forEach(function(b){b.classList.remove("active")});
+  var btn=el||document.querySelector('[data-page="'+id+'"]');
+  if(btn)btn.classList.add("active");
+  var mn=document.getElementById("mobileNav");
+  if(mn)mn.value=id;
+  toggleSidebar(false);
+  window.scrollTo(0,0);
+}
+function toggleSidebar(open){
+  document.getElementById("sidebar").classList.toggle("open",open);
+  document.getElementById("scrim").classList.toggle("show",open);
+}
+var toastTimer=null;
+function toast(t){
+  var x=document.getElementById("toast");
+  x.textContent=t;x.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){x.classList.remove("show")},2600);
+}
+
+/* modal */
+function openModal(title,body,extraHTML,actionLabel,actionFn){
+  document.getElementById("modalTitle").textContent=title;
+  document.getElementById("modalBody").textContent=body;
+  document.getElementById("modalExtra").innerHTML=extraHTML||"";
+  var btn=document.getElementById("modalAction");
+  btn.textContent=actionLabel||"Tutup";
+  btn.onclick=function(){closeModal();if(actionFn)actionFn()};
+  document.getElementById("modal").classList.add("show");
+}
+function openInfo(title,body){openModal(title,body,"","Mengerti")}
+function closeModal(){document.getElementById("modal").classList.remove("show")}
+document.getElementById("modal").addEventListener("click",function(e){if(e.target===this)closeModal()});
+document.addEventListener("keydown",function(e){if(e.key==="Escape"){closeModal();toggleSidebar(false)}});
+
+/* courses */
+document.querySelectorAll(".course").forEach(function(card){
+  card.addEventListener("click",function(){
+    var title=card.getAttribute("data-title");
+    var price=card.getAttribute("data-price");
+    var soon=price==="Coming soon";
+    openModal(title,
+      card.getAttribute("data-desc"),
+      '<span class="pill">'+card.getAttribute("data-level")+'</span>'+
+      '<p style="font-size:20px;font-weight:900;margin:14px 0 0">'+price+'</p>',
+      soon?"Kabari Saya Saat Rilis":"Mulai Course",
+      function(){toast(soon?("Siap — kamu akan dikabari saat "+title+" rilis"):("Course "+title+" ditambahkan ke learning dashboard"))});
+  });
+});
+
+/* search filters courses */
+var searchInput=document.getElementById("searchInput");
+searchInput.addEventListener("input",function(){
+  var q=searchInput.value.trim().toLowerCase();
+  if(q && !document.getElementById("learning").classList.contains("active")) go("learning");
+  var visible=0;
+  document.querySelectorAll(".course").forEach(function(card){
+    var hit=card.textContent.toLowerCase().indexOf(q)>-1;
+    card.style.display=hit?"":"none";
+    if(hit)visible++;
+  });
+  document.getElementById("courseEmpty").style.display=visible?"none":"block";
+});
+
+/* community */
+function postCommunity(){
+  var t=document.getElementById("postText");
+  if(!t.value.trim())return toast("Tulis posting terlebih dahulu");
+  var d=document.createElement("div");
+  d.className="feedItem";
+  d.innerHTML='<div class="meta"><div class="avatar">A</div><div><b>Alam</b><br><small>Baru saja • Community</small></div></div><p></p>'+
+    '<div class="actions"><button onclick="toggleLike(this)">♡ <span>0</span></button>'+
+    '<button onclick="focusComposer()">💬 0</button>'+
+    '<button onclick="toast(\'Tautan posting disalin — siap dibagikan\')">↗ Share</button></div>';
+  d.querySelector("p").textContent=t.value.trim();
+  document.getElementById("feed").prepend(d);
+  t.value="";
+  toast("Posting berhasil diterbitkan ke Community");
+}
+function toggleLike(btn){
+  var n=btn.querySelector("span");
+  var liked=btn.classList.toggle("liked");
+  n.textContent=parseInt(n.textContent,10)+(liked?1:-1);
+  btn.firstChild.textContent=liked?"♥ ":"♡ ";
+}
+function focusComposer(){
+  var t=document.getElementById("postText");
+  t.focus();t.scrollIntoView({behavior:"smooth",block:"center"});
+}
+
+/* chat */
+document.querySelectorAll(".chatItem").forEach(function(item){
+  item.addEventListener("click",function(){
+    document.querySelectorAll(".chatItem").forEach(function(i){i.classList.remove("sel")});
+    item.classList.add("sel");
+    document.getElementById("chatHead").textContent=item.getAttribute("data-name");
+    var m=document.getElementById("messages");
+    m.innerHTML="";
+    var b=document.createElement("div");
+    b.className="bubble";b.textContent=item.getAttribute("data-hello");
+    m.appendChild(b);
+  });
+});
+function sendChat(){
+  var i=document.getElementById("chatInput"),msg=i.value.trim();
+  if(!msg)return;
+  var box=document.getElementById("messages");
+  var d=document.createElement("div");
+  d.className="bubble me";d.textContent=msg;
+  box.appendChild(d);i.value="";box.scrollTop=box.scrollHeight;
+  setTimeout(function(){
+    var r=document.createElement("div");
+    r.className="bubble";
+    r.textContent="Pesan diterima. Team/mentor akan merespons di sini.";
+    box.appendChild(r);box.scrollTop=box.scrollHeight;
+  },600);
+}
+document.getElementById("chatInput").addEventListener("keydown",function(e){
+  if(e.key==="Enter")sendChat();
+});
+
+/* live, mentor, voucher, referral, feedback */
+function joinLive(btn,name){
+  if(btn.disabled)return;
+  btn.disabled=true;btn.textContent="✓ Terdaftar";
+  btn.classList.remove("primary");btn.classList.add("soft");
+  toast("Kamu berhasil mendaftar "+name);
+}
+function requestMentor(btn,name){
+  if(btn.disabled)return;
+  btn.disabled=true;btn.textContent="✓ Permintaan Terkirim";
+  btn.classList.remove("primary");btn.classList.add("soft");
+  toast("Permintaan mentoring ke "+name+" terkirim");
+}
+function redeem(code){
+  code=(code||"").trim();
+  if(!code)return toast("Masukkan kode voucher terlebih dahulu");
+  var count=document.getElementById("voucherCount");
+  count.textContent=parseInt(count.textContent,10)+1;
+  document.getElementById("voucherInput").value="";
+  toast("Kode "+code.toUpperCase()+" berhasil diklaim ✓ Voucher aktifmu bertambah.");
+}
+function copyRef(){
+  var link="https://keilearning.com/ref/KEI-ALAM26";
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(link).then(
+      function(){toast("Referral link disalin ✓ "+link)},
+      function(){toast("Referral link kamu: "+link)});
+  }else{
+    toast("Referral link kamu: "+link);
+  }
+}
+function submitFeedback(){
+  var t=document.getElementById("fbText");
+  if(!t.value.trim())return toast("Tulis feedback terlebih dahulu");
+  var cat=document.getElementById("fbCat").value;
+  var d=document.createElement("div");
+  d.className="card wide";
+  d.innerHTML='<b>Status feedback</b><p class="sub"></p><p style="margin:0"></p>';
+  d.querySelector(".sub").innerHTML="Kategori: "+cat+" — <span class=\"pill\">TERKIRIM</span>";
+  d.querySelectorAll("p")[1].textContent=t.value.trim();
+  document.getElementById("feedbackList").prepend(d);
+  t.value="";
+  toast("Feedback terkirim ke Team KEI ✓");
+}
+
+/* download this page as one self-contained HTML file */
+function downloadCode(){
+  var clone=document.documentElement.cloneNode(true);
+  clone.querySelectorAll(".page").forEach(function(p){p.classList.toggle("active",p.id==="home")});
+  clone.querySelectorAll(".nav button").forEach(function(b){b.classList.toggle("active",b.getAttribute("data-page")==="home")});
+  clone.querySelectorAll(".show,.open").forEach(function(el){el.classList.remove("show","open")});
+  clone.querySelectorAll("input,textarea").forEach(function(el){el.removeAttribute("value");if(el.tagName==="TEXTAREA")el.textContent=""});
+  var html="<!DOCTYPE html>\n"+clone.outerHTML;
+  var blob=new Blob([html],{type:"text/html;charset=utf-8"});
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="kei-learning-ecosystem.html";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},400);
+  toast("Kode HTML diunduh — satu file, siap dipindah ke server sendiri");
+}
+</script>
+</body>
+</html>
