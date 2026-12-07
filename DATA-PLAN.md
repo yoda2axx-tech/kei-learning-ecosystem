@@ -34,3 +34,14 @@
   **Why rejected**: pengguna menyetujui bangun ulang jadi aplikasi; data harus permanen per akun.
 - **Tried**: mentor/statistik contoh prototipe dipertahankan sebagai isi awal
   **Why rejected**: itu data fiktif; mentor pool kini dari akun berperan mentor nyata dengan keadaan kosong jujur.
+
+## Edit 2026-12-07: akun test admin, edit Learning, cover foto
+- Permintaan pengguna: `daftarkan akun test untuk role sebagai admin dan bisa mengedit learning juga` + `aku mau cover foto bukan logo emoticon`. Situs sudah fullstack (login+DB nyata), jadi akun test didaftarkan sungguhan di database lewat proses satu kali saat submit (post-submit `register` sebagai akun pertama sehingga berperan admin; kata sandi di-hash PBKDF2 seperti akun lain), bukan kredensial demo di kode/localStorage dan tanpa action promosi tanpa autentikasi. Sesi tetap di localStorage. Admin dapat Tambah/Edit/Hapus course dan Reset ke Default di halaman Learning; perubahan tersimpan di database (action createCourse/updateCourse/deleteCourse/resetCourses, ditegakkan requireAdmin di server), bukan localStorage. Bukan admin tidak melihat tombol-tombol itu.
+- Cover foto per course (bukan emoji/simbol), dicari via image-search skill, diunduh dan dimiliki di `client/src/assets/` (preflight HEAD+GET dengan referer lintas origin, semua 200 image/*, diperiksa visual tanpa watermark):
+  - Excel Fundamental: https://media.regcompliancewatch.com/uploads/2023/10/Trade-Blotter-GettyImages-609096198.jpg (sumber: https://www.regcompliancewatch.com/volume-based-exchange-transaction-pricing-proposal/)
+  - Excel for Work: https://glints.com/id/lowongan/wp-content/uploads/2021/01/pwctw.jpg (sumber: https://glints.com/id/lowongan/rumus-excel-untuk-kerja/)
+  - Excel for HRD: https://theenterpriseworld.com/wp-content/uploads/2023/09/What-are-the-Key-Functions-of-a-Human-Resources-Department-in-a-Modern-Organisation_-Source-Jovanmandic-from-Getty-Images.jpg (sumber: https://theenterpriseworld.com/functions-of-a-human-resources-department/; berkas WebP, disimpan sebagai course-hrd.webp)
+  - Power BI: https://dexiconn.com/wp-content/uploads/2024/07/image_2024-07-08_14-21-52.png (sumber: https://dexiconn.com/ict-products-services/)
+  - SQL for Professional: https://severalnines.com/wp-content/uploads/2022/05/60876ea62bbb60ac75cf4ddf8341ee6a_48-1.jpg (sumber: https://severalnines.com/blog/how-migrate-mssql-mysql/)
+  - Excel Career Bundle: https://core-docs.s3.amazonaws.com/live_feed_image/image/3598257/large_pexels-photo-267885.jpeg (sumber: https://bhs.chambersk12.org/live-feed/?page_no=18)
+- Pemetaan cover berdasarkan slug course (getCatalog kini mengembalikan slug); course tambahan admin memakai cover sesuai levelnya.

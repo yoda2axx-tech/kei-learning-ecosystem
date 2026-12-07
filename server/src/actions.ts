@@ -260,6 +260,23 @@ async function seedCatalog(db: Db): Promise<void> {
   }
 }
 
+async function deleteCourseCascade(db: Db, courseId: number): Promise<void> {
+  const lessonRows = await db
+    .select({ id: schema.lessons.id })
+    .from(schema.lessons)
+    .where(eq(schema.lessons.courseId, courseId));
+  const lessonIds = lessonRows.map((l) => l.id);
+  if (lessonIds.length > 0) {
+    await db
+      .delete(schema.lessonProgress)
+      .where(inArray(schema.lessonProgress.lessonId, lessonIds));
+  }
+  await db.delete(schema.lessons).where(eq(schema.lessons.courseId, courseId));
+  await db.delete(schema.enrollments).where(eq(schema.enrollments.courseId, courseId));
+  await db.delete(schema.orders).where(eq(schema.orders.courseId, courseId));
+  await db.delete(schema.courses).where(eq(schema.courses.id, courseId));
+}
+
 // ---------- assessment ----------
 
 const ASSESSMENTS: Record<
@@ -697,6 +714,7 @@ export const Actions = {
       courses: z.array(
         z.object({
           id: z.number(),
+          slug: z.string(),
           title: z.string(),
           level: z.string(),
           tagline: z.string(),
@@ -772,6 +790,7 @@ export const Actions = {
             .map((l) => ({ id: l.id, title: l.title, done: doneIds.has(l.id) }));
           return {
             id: c.id,
+            slug: c.slug,
             title: c.title,
             level: c.level,
             tagline: c.tagline,
@@ -1809,6 +1828,169 @@ export const Actions = {
       if (args.userId === admin.id && args.role !== "admin")
         throw new Error("Admin tidak bisa menurunkan peran dirinya sendiri.");
       await db.update(schema.users).set({ role: args.role }).where(eq(schema.users.id, args.userId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  createCourse: defineAction({
+    description: "Admin menambah kursus baru ke katalog Learning.",
+    request: z.object({
+      token: tokenField,
+      title: z.string().trim().min(2, "Judul kursus minimal 2 karakter.").max(120),
+      level: z.enum(["BEGINNER", "INTERMEDIATE", "PROFESSION", "DATA", "BUNDLE"]),
+      tagline: z.string().trim().max(160).default(""),
+      description: z.string().trim().min(1, "Isi deskripsi kursus.").max(1000),
+      price: z.number().int().min(0).max(100000000).nullable(),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const base =
+        args.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 60) || "kursus";
+      let slug = base;
+      for (let i = 2; i < 50; i++) {
+        const clash = await db
+          .select({ id: schema.courses.id })
+          .from(schema.courses)
+          .where(eq(schema.courses.slug, slug))
+          .limit(1);
+        if (clash.length === 0) break;
+        slug = `${base}-${i}`;
+      }
+      const all = await db.select({ sort: schema.courses.sort }).from(schema.courses);
+      const sort = all.length > 0 ? Math.max(...all.map((c) => c.sort)) + 1 : 0;
+      const inserted = await db
+        .insert(schema.courses)
+        .values({
+          slug,
+          title: args.title,
+          level: args.level,
+          tagline: args.tagline,
+          description: args.description,
+          price: args.price,
+          sort,
+        })
+        .returning({ id: schema.courses.id });
+      const id = inserted[0]?.id;
+      if (!id) throw new Error("Kursus gagal ditambahkan.");
+      ctx.invalidateQueries();
+      return { id };
+    },
+  }),
+
+  updateCourse: defineAction({
+    description: "Admin mengedit judul, level, tagline, deskripsi, dan harga sebuah kursus.",
+    request: z.object({
+      token: tokenField,
+      courseId: z.number().int().positive(),
+      title: z.string().trim().min(2, "Judul kursus minimal 2 karakter.").max(120),
+      level: z.enum(["BEGINNER", "INTERMEDIATE", "PROFESSION", "DATA", "BUNDLE"]),
+      tagline: z.string().trim().max(160).default(""),
+      description: z.string().trim().min(1, "Isi deskripsi kursus.").max(1000),
+      price: z.number().int().min(0).max(100000000).nullable(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select({ id: schema.courses.id })
+        .from(schema.courses)
+        .where(eq(schema.courses.id, args.courseId))
+        .limit(1);
+      if (rows.length === 0) throw new Error("Kursus tidak ditemukan.");
+      await db
+        .update(schema.courses)
+        .set({
+          title: args.title,
+          level: args.level,
+          tagline: args.tagline,
+          description: args.description,
+          price: args.price,
+        })
+        .where(eq(schema.courses.id, args.courseId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteCourse: defineAction({
+    description: "Admin menghapus kursus beserta materi, enrollment, progres, dan order terkait.",
+    request: z.object({ token: tokenField, courseId: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await deleteCourseCascade(db, args.courseId);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  resetCourses: defineAction({
+    description:
+      "Admin mengembalikan katalog Learning ke 6 kursus bawaan KEI (kursus tambahan dihapus, editan dipulihkan).",
+    request: z.object({ token: tokenField }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const existing = await db.select().from(schema.courses);
+      const seedSlugs = new Set(COURSE_SEED.map((c) => c.slug));
+      for (const course of existing) {
+        if (!seedSlugs.has(course.slug)) await deleteCourseCascade(db, course.id);
+      }
+      for (const [i, c] of COURSE_SEED.entries()) {
+        const found = existing.find((e) => e.slug === c.slug);
+        if (found) {
+          await db
+            .update(schema.courses)
+            .set({
+              title: c.title,
+              level: c.level,
+              tagline: c.tagline,
+              description: c.description,
+              price: c.price,
+              sort: i,
+            })
+            .where(eq(schema.courses.id, found.id));
+          const lessons = await db
+            .select({ id: schema.lessons.id })
+            .from(schema.lessons)
+            .where(eq(schema.lessons.courseId, found.id))
+            .limit(1);
+          if (lessons.length === 0) {
+            for (const [j, title] of c.lessons.entries()) {
+              await db.insert(schema.lessons).values({ courseId: found.id, title, sort: j });
+            }
+          }
+        } else {
+          const inserted = await db
+            .insert(schema.courses)
+            .values({
+              slug: c.slug,
+              title: c.title,
+              level: c.level,
+              tagline: c.tagline,
+              description: c.description,
+              price: c.price,
+              sort: i,
+            })
+            .returning({ id: schema.courses.id });
+          const courseId = inserted[0]?.id;
+          if (courseId) {
+            for (const [j, title] of c.lessons.entries()) {
+              await db.insert(schema.lessons).values({ courseId, title, sort: j });
+            }
+          }
+        }
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },

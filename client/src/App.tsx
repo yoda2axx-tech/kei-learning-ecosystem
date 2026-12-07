@@ -2,13 +2,20 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 Award, BookOpen, Building2, Flame, Gift, GraduationCap, Heart, Home,
-Lock, LogOut, Menu, MessageCircle, MessagesSquare, PlayCircle, Search, Send,
-ShieldCheck, ShoppingCart, Sparkles, Ticket, Trophy, Users, Video, X,
+Lock, LogOut, Menu, MessageCircle, MessagesSquare, Pencil, PlayCircle, Plus,
+RotateCcw, Search, Send, ShieldCheck, ShoppingCart, Sparkles, Ticket, Trash2,
+Trophy, Users, Video, X,
 } from "lucide-react";
 import { api, type ApiResponse } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import logoKei from "./assets/logo-kei.png";
+import coverFundamental from "./assets/course-fundamental.jpg";
+import coverWork from "./assets/course-work.jpg";
+import coverHrd from "./assets/course-hrd.webp";
+import coverPowerBi from "./assets/course-powerbi.png";
+import coverSql from "./assets/course-sql.jpg";
+import coverBundle from "./assets/course-bundle.jpg";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -33,6 +40,48 @@ const initials = (name: string) =>
   name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "K";
 const roleLabel = (role: string) =>
   role === "admin" ? "Admin KEI" : role === "mentor" ? "Mentor" : "Member";
+
+const COURSE_COVERS: Record<string, { src: string; alt: string }> = {
+  "excel-fundamental": {
+    src: coverFundamental,
+    alt: "Seseorang belajar spreadsheet di laptop",
+  },
+  "excel-for-work": {
+    src: coverWork,
+    alt: "Profesional bekerja dengan laporan spreadsheet di laptop",
+  },
+  "excel-for-hrd": {
+    src: coverHrd,
+    alt: "Tim HR berdiskusi dengan kandidat di ruang kantor",
+  },
+  "power-bi": {
+    src: coverPowerBi,
+    alt: "Dashboard analitik dengan grafik di layar laptop",
+  },
+  "sql-for-professional": {
+    src: coverSql,
+    alt: "Kode query database SQL di layar laptop",
+  },
+  "excel-career-bundle": {
+    src: coverBundle,
+    alt: "Para wisudawan melempar topi wisuda ke udara",
+  },
+};
+
+const LEVEL_COVERS: Record<string, { src: string; alt: string }> = {
+  BEGINNER: COURSE_COVERS["excel-fundamental"] ?? { src: coverFundamental, alt: "Belajar spreadsheet" },
+  INTERMEDIATE: COURSE_COVERS["excel-for-work"] ?? { src: coverWork, alt: "Bekerja dengan spreadsheet" },
+  PROFESSION: COURSE_COVERS["excel-for-hrd"] ?? { src: coverHrd, alt: "Tim profesional di kantor" },
+  DATA: COURSE_COVERS["power-bi"] ?? { src: coverPowerBi, alt: "Dashboard analitik" },
+  BUNDLE: COURSE_COVERS["excel-career-bundle"] ?? { src: coverBundle, alt: "Wisuda dan karier" },
+};
+
+function courseCover(course: { slug: string; level: string; title: string }) {
+  return (
+    COURSE_COVERS[course.slug] ??
+    LEVEL_COVERS[course.level] ?? { src: coverFundamental, alt: `Cover kursus ${course.title}` }
+  );
+}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : "Terjadi kesalahan. Coba lagi.";
@@ -161,7 +210,14 @@ export function App() {
             <>
               <div className="who">
                 <b>{user.name}</b>
-                {roleLabel(user.role)} • {user.points.toLocaleString("id-ID")} points
+                {user.role === "admin" ? (
+                  <span className="pill" style={{ background: "var(--lime)", color: "var(--deep)" }}>
+                    Admin
+                  </span>
+                ) : (
+                  roleLabel(user.role)
+                )}{" "}
+                • {user.points.toLocaleString("id-ID")} points
               </div>
               <nav className="nav">
                 <button type="button" onClick={() => logout.mutate()} aria-label="Keluar (logout)">
@@ -214,8 +270,20 @@ export function App() {
                 <div className="avatar" aria-hidden>{initials(user.name)}</div>
                 <div className="top-user-name">
                   <b style={{ display: "block", lineHeight: 1.15 }}>{user.name}</b>
-                  <small className="sub">{roleLabel(user.role)}</small>
+                  {user.role === "admin" ? (
+                    <span className="pill">Admin</span>
+                  ) : (
+                    <small className="sub">{roleLabel(user.role)}</small>
+                  )}
                 </div>
+                <button
+                  type="button"
+                  className="btn outline small"
+                  onClick={() => logout.mutate()}
+                  aria-label="Keluar (logout)"
+                >
+                  <LogOut size={16} /> Keluar
+                </button>
               </>
             ) : (
               <>
@@ -383,7 +451,7 @@ function AuthModal({
               <input id="auth-referral" className="field" value={referralCode} {...FIELDS.register.referralCode}
                 onChange={(e) => setReferralCode(e.target.value)} placeholder="Mis. KEI-BUDI12AB" />
               <p className="sub" style={{ fontSize: 12.5, margin: "0 0 8px" }}>
-                Catatan: akun pertama yang terdaftar di situs ini otomatis menjadi admin KEI.
+                Akun baru terdaftar sebagai member atau mentor. Peran admin diberikan oleh admin KEI.
               </p>
             </>
           )}
@@ -509,6 +577,11 @@ function LearningPage({
 }) {
   const queryClient = useQueryClient();
   const [openCourseId, setOpenCourseId] = useState<number | null>(null);
+  const [editCourse, setEditCourse] = useState<Course | null>(null);
+  const [addingCourse, setAddingCourse] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Course | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const isAdmin = user?.role === "admin";
   const catalog = useQuery({ queryKey: ["catalog", token], queryFn: () => api.getCatalog({ token }) });
   const courses = useMemo(() => {
     const all = catalog.data?.courses ?? [];
@@ -527,11 +600,56 @@ function LearningPage({
     onError: (e) => showToast(errText(e)),
   });
 
+  const deleteCourse = useMutation({
+    mutationFn: (courseId: number) => api.deleteCourse({ token, courseId }),
+    onSuccess: () => {
+      setDeleteTarget(null);
+      void queryClient.invalidateQueries();
+      showToast("Kursus berhasil dihapus.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const resetCourses = useMutation({
+    mutationFn: () => api.resetCourses({ token }),
+    onSuccess: () => {
+      setResetOpen(false);
+      void queryClient.invalidateQueries();
+      showToast("Katalog Learning dikembalikan ke kursus bawaan KEI.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
   return (
     <main className="page">
       <div className="eyebrow">Learning Center</div>
       <h1 className="title">Temukan skill berikutnya.</h1>
       <p className="sub">Kursus satuan, bundling, rekaman workshop dan program berbasis profesi.</p>
+
+      {isAdmin && (
+        <div
+          className="card"
+          style={{
+            marginTop: 18,
+            display: "flex",
+            gap: 10,
+            alignItems: "center",
+            flexWrap: "wrap",
+            background: "var(--mint)",
+          }}
+        >
+          <span className="pill">Admin</span>
+          <b style={{ fontFamily: "Archivo, sans-serif", flex: 1, minWidth: 180 }}>
+            Kelola katalog Learning
+          </b>
+          <button type="button" className="btn primary small" onClick={() => setAddingCourse(true)}>
+            <Plus size={16} /> Tambah Course
+          </button>
+          <button type="button" className="btn outline small" onClick={() => setResetOpen(true)}>
+            <RotateCcw size={16} /> Reset ke Default
+          </button>
+        </div>
+      )}
 
       {pendingOrders.length > 0 && (
         <div className="card" style={{ marginTop: 20, borderColor: "#f3d29a", background: "#fffaf0" }}>
@@ -564,11 +682,11 @@ function LearningPage({
         </div>
       ) : (
         <div className="grid">
-          {courses.map((c, i) => (
+          {courses.map((c) => (
             <article key={c.id} className="card course">
               <div className="cover">
-                <span>{String(i + 1).padStart(2, "0")}</span>
-                {c.enrolled && <span className="pill">TERDAFTAR</span>}
+                <img src={courseCover(c).src} alt={courseCover(c).alt} loading="lazy" />
+                {c.enrolled && <span className="pill cover-badge">TERDAFTAR</span>}
               </div>
               <div className="body">
                 <span className="pill" style={{ alignSelf: "flex-start" }}>{c.level}</span>
@@ -591,6 +709,18 @@ function LearningPage({
                     {c.enrolled ? "Lanjut Belajar" : c.price === null ? "Lihat Detail" : "Lihat & Daftar"}
                   </button>
                 </div>
+                {isAdmin && (
+                  <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                    <button type="button" className="btn outline small"
+                      onClick={() => setEditCourse(c)} aria-label={`Edit course ${c.title}`}>
+                      <Pencil size={15} /> Edit
+                    </button>
+                    <button type="button" className="btn danger-soft small"
+                      onClick={() => setDeleteTarget(c)} aria-label={`Hapus course ${c.title}`}>
+                      <Trash2 size={15} /> Hapus
+                    </button>
+                  </div>
+                )}
               </div>
             </article>
           ))}
@@ -632,7 +762,170 @@ function LearningPage({
           showToast={showToast}
         />
       )}
+
+      {(addingCourse || editCourse) && (
+        <CourseFormModal
+          key={editCourse ? `edit-${editCourse.id}` : "add"}
+          course={editCourse}
+          token={token}
+          close={() => {
+            setAddingCourse(false);
+            setEditCourse(null);
+          }}
+          showToast={showToast}
+        />
+      )}
+
+      {deleteTarget && (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-label={`Hapus course ${deleteTarget.title}`}>
+          <div className="modal-box">
+            <div className="modal-head">
+              <h2>Hapus course ini?</h2>
+              <button type="button" className="close-btn" aria-label="Tutup" onClick={() => setDeleteTarget(null)}>
+                <X size={19} />
+              </button>
+            </div>
+            <p className="sub">
+              <b>{deleteTarget.title}</b> beserta materi, enrollment, progres, dan order terkait
+              akan dihapus permanen dari katalog Learning.
+            </p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
+              <button type="button" className="btn danger-soft" disabled={deleteCourse.isPending}
+                onClick={() => deleteCourse.mutate(deleteTarget.id)}
+                aria-label={`Ya, hapus course ${deleteTarget.title}`}>
+                <Trash2 size={16} /> {deleteCourse.isPending ? "Menghapus…" : "Ya, Hapus Course"}
+              </button>
+              <button type="button" className="btn outline" onClick={() => setDeleteTarget(null)}>
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resetOpen && (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-label="Reset katalog Learning ke default">
+          <div className="modal-box">
+            <div className="modal-head">
+              <h2>Reset ke default?</h2>
+              <button type="button" className="close-btn" aria-label="Tutup" onClick={() => setResetOpen(false)}>
+                <X size={19} />
+              </button>
+            </div>
+            <p className="sub">
+              Katalog Learning akan dikembalikan ke 6 kursus bawaan KEI. Editan pada kursus bawaan
+              dipulihkan, dan kursus tambahan yang pernah ditambah admin akan dihapus.
+            </p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
+              <button type="button" className="btn primary" disabled={resetCourses.isPending}
+                onClick={() => resetCourses.mutate()} aria-label="Ya, reset katalog ke default">
+                <RotateCcw size={16} /> {resetCourses.isPending ? "Mereset…" : "Ya, Reset ke Default"}
+              </button>
+              <button type="button" className="btn outline" onClick={() => setResetOpen(false)}>
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
+  );
+}
+
+const COURSE_LEVELS = ["BEGINNER", "INTERMEDIATE", "PROFESSION", "DATA", "BUNDLE"] as const;
+type CourseLevel = (typeof COURSE_LEVELS)[number];
+
+function CourseFormModal({
+  course, token, close, showToast,
+}: {
+  course: Course | null;
+  token: string;
+  close: () => void;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [title, setTitle] = useState(course?.title ?? "");
+  const [level, setLevel] = useState<CourseLevel>(
+    COURSE_LEVELS.includes(course?.level as CourseLevel) ? (course?.level as CourseLevel) : "BEGINNER",
+  );
+  const [tagline, setTagline] = useState(course?.tagline ?? "");
+  const [description, setDescription] = useState(course?.description ?? "");
+  const [price, setPrice] = useState(course?.price === null || course === null ? "" : String(course.price));
+  const [error, setError] = useState("");
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const parsedPrice = price.trim() === "" ? null : Number(price.replace(/[^0-9]/g, ""));
+      const payload = { token, title: title.trim(), level, tagline: tagline.trim(), description: description.trim(), price: parsedPrice };
+      return course
+        ? await api.updateCourse({ ...payload, courseId: course.id })
+        : await api.createCourse(payload);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+      showToast(course ? `Course ${title.trim()} berhasil diperbarui.` : `Course ${title.trim()} berhasil ditambahkan.`);
+      close();
+    },
+    onError: (e) => setError(errText(e)),
+  });
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (title.trim().length < 2) { setError("Judul kursus minimal 2 karakter."); return; }
+    if (!description.trim()) { setError("Isi deskripsi kursus."); return; }
+    if (price.trim() !== "" && Number.isNaN(Number(price.replace(/[^0-9]/g, "")))) {
+      setError("Harga harus berupa angka.");
+      return;
+    }
+    setError("");
+    save.mutate();
+  };
+
+  return (
+    <div className="modal-back" role="dialog" aria-modal="true"
+      aria-label={course ? `Edit course ${course.title}` : "Tambah course baru"}>
+      <div className="modal-box">
+        <div className="modal-head">
+          <h2>{course ? "Edit Course" : "Tambah Course"}</h2>
+          <button type="button" className="close-btn" aria-label="Tutup form course" onClick={close}>
+            <X size={19} />
+          </button>
+        </div>
+        <p className="sub" style={{ marginTop: 0 }}>
+          Perubahan langsung tersimpan di katalog Learning dan terlihat oleh semua pengunjung.
+        </p>
+        <form onSubmit={onSubmit}>
+          <label className="flabel" htmlFor="course-title">Judul course</label>
+          <input id="course-title" className="field" value={title} {...FIELDS.createCourse.title} required
+            onChange={(e) => setTitle(e.target.value)} placeholder="Mis. Excel Fundamental" />
+          <label className="flabel" htmlFor="course-level">Level</label>
+          <select id="course-level" className="field" value={level}
+            onChange={(e) => setLevel(e.target.value as CourseLevel)}>
+            {COURSE_LEVELS.map((l) => (
+              <option key={l} value={l}>{l}</option>
+            ))}
+          </select>
+          <label className="flabel" htmlFor="course-tagline">Tagline singkat</label>
+          <input id="course-tagline" className="field" value={tagline} {...FIELDS.createCourse.tagline}
+            onChange={(e) => setTagline(e.target.value)} placeholder="Mis. Formula, data preparation & case" />
+          <label className="flabel" htmlFor="course-description">Deskripsi</label>
+          <textarea id="course-description" className="field" value={description}
+            {...FIELDS.createCourse.description} required rows={4}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Jelaskan isi dan manfaat course ini…" />
+          <label className="flabel" htmlFor="course-price">Harga (Rp) — kosongkan untuk “Coming soon”</label>
+          <input id="course-price" className="field" value={price} inputMode="numeric"
+            onChange={(e) => setPrice(e.target.value)} placeholder="Mis. 35000" />
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button type="submit" className="btn primary" disabled={save.isPending}>
+              {save.isPending ? "Menyimpan…" : course ? "Simpan Perubahan" : "Tambah Course"}
+            </button>
+            <button type="button" className="btn outline" onClick={close}>Batal</button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 
@@ -685,6 +978,11 @@ function CourseModal({
             <X size={19} />
           </button>
         </div>
+        <img
+          src={courseCover(course).src}
+          alt={courseCover(course).alt}
+          style={{ width: "100%", height: 190, objectFit: "cover", borderRadius: 14, marginBottom: 14 }}
+        />
         <span className="pill">{course.level}</span>
         <p className="sub">{course.description}</p>
         <p className="sub" style={{ fontSize: 13.5 }}>{course.tagline}</p>
