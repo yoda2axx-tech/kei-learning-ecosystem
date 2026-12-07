@@ -11,6 +11,9 @@ export const users = sqliteTable("users", {
   role: text("role", { enum: ["member", "mentor", "admin"] }).notNull().default("member"),
   headline: text("headline").notNull().default(""),
   city: text("city").notNull().default(""),
+  // Tanggal lahir "YYYY-MM-DD" yang diisi sendiri oleh member; null bila
+  // belum diisi (tidak pernah dikarang sistem).
+  birthDate: text("birth_date"),
   referralCode: text("referral_code").notNull().unique(),
   referredBy: integer("referred_by"),
   referredCode: text("referred_code").notNull().default(""),
@@ -18,6 +21,7 @@ export const users = sqliteTable("users", {
   coinBalance: integer("coin_balance").notNull().default(0),
   lastCoinClaimAt: ts("last_coin_claim_at"),
   credentialPoints: integer("credential_points").notNull().default(0),
+  verified: integer("verified").notNull().default(0),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });
 
@@ -275,9 +279,76 @@ export const coinTransactions = sqliteTable("coin_transactions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
   kind: text("kind", {
-    enum: ["klaim", "topup", "gift_terkirim", "gift_diterima"],
+    enum: ["klaim", "topup", "gift_terkirim", "gift_diterima", "bonus_referral", "beli_merchandise"],
   }).notNull(),
   amount: integer("amount").notNull(),
   description: text("description").notNull().default(""),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const partnerCompanies = sqliteTable("partner_companies", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  logoBlobKey: text("logo_blob_key"),
+  sort: integer("sort").notNull().default(0),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const testimonials = sqliteTable("testimonials", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  // Testimoni contoh memakai user_id 0 (bukan akun member sungguhan).
+  userId: integer("user_id").notNull(),
+  displayName: text("display_name").notNull(),
+  body: text("body").notNull(),
+  courseId: integer("course_id"),
+  featured: integer("featured").notNull().default(0),
+  isExample: integer("is_example").notNull().default(0),
+  exampleKind: text("example_kind", { enum: ["", "perusahaan", "perorangan"] })
+    .notNull()
+    .default(""),
+  sourceLabel: text("source_label").notNull().default(""),
+  exampleKey: text("example_key").unique(),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const merchandise = sqliteTable("merchandise", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  price: integer("price").notNull(),
+  coinPrice: integer("coin_price").notNull(),
+  stock: integer("stock").notNull().default(20),
+  coverBlobKey: text("cover_blob_key"),
+  active: integer("active").notNull().default(1),
+  sort: integer("sort").notNull().default(0),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});
+
+// Riwayat pengiriman ucapan ulang tahun otomatis: satu baris per member per
+// tahun (indeks unik user_id+greeting_year mencegah kirim berulang).
+export const birthdayGreetings = sqliteTable("birthday_greetings", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  greetingYear: integer("greeting_year").notNull(),
+  message: text("message").notNull(),
+  status: text("status", { enum: ["terkirim"] }).notNull().default("terkirim"),
+  sentAt: ts("sent_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const merchOrders = sqliteTable("merch_orders", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  merchId: integer("merch_id"),
+  itemName: text("item_name").notNull(),
+  amount: integer("amount").notNull(),
+  coinAmount: integer("coin_amount").notNull().default(0),
+  paymentMethod: text("payment_method", { enum: ["koin", "transfer"] })
+    .notNull()
+    .default("transfer"),
+  status: text("status", { enum: ["menunggu_pembayaran", "lunas"] })
+    .notNull()
+    .default("menunggu_pembayaran"),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+  paidAt: ts("paid_at"),
 });

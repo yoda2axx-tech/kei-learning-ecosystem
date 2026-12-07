@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-Award, BarChart3, BookOpen, Building2, CalendarDays, Coffee, Coins, FileSpreadsheet, FileText, Flame, Flower2, Gift, GraduationCap, Heart, Home,
+Award, BadgeCheck, BarChart3, BookOpen, Building2, Cake, CalendarDays, Coffee, Coins, FileSpreadsheet, FileText, Flame, Flower2, Gift, GraduationCap, Heart, Home,
 ClipboardCheck, Info, Lock, LogOut, Menu, MessageCircle, MessagesSquare, Pencil, PlayCircle, Plus,
-RotateCcw, Search, Send, Share2, ShieldCheck, ShoppingCart, Sparkles, Star, ThumbsUp, Ticket, Trash2,
-Trophy, Users, Video, X,
+Quote, RotateCcw, Search, Send, Share2, ShieldCheck, ShoppingBag, ShoppingCart, Sparkles, Star, ThumbsUp, Ticket, Trash2,
+Trophy, UserRound, Users, Video, X,
 } from "lucide-react";
 import { api, type ApiResponse } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -22,18 +22,24 @@ import coverLevel4 from "./assets/course-level4-dashboard.webp";
 import coverLevel5 from "./assets/course-level5-automation.webp";
 import coverSpreadsheet from "./assets/course-spreadsheet.jpg";
 import coverWord from "./assets/course-word.jpg";
+import coverMerchKaos from "./assets/merch-kaos.webp";
+import coverMerchHoodie from "./assets/merch-hoodie.webp";
+import coverMerchTumbler from "./assets/merch-tumbler.webp";
+import coverMerchMug from "./assets/merch-mug.jpg";
+import coverMerchSticker from "./assets/merch-sticker.jpg";
+import coverMerchNotebook from "./assets/merch-notebook.webp";
 
 const FIELDS = actionFields<typeof Actions>();
 
 type Page =
-  | "home" | "learning" | "community" | "chat" | "live" | "voucher"
-  | "referral" | "cert" | "feedback" | "mentor" | "corporate" | "strategy" | "admin";
+  | "home" | "learning" | "community" | "chat" | "live" | "profile" | "voucher" | "store"
+  | "cert" | "feedback" | "mentor" | "corporate" | "strategy" | "admin";
 
 type Me = ApiResponse<typeof api, "me">;
 type User = NonNullable<Me["user"]>;
 type Course = ApiResponse<typeof api, "getCatalog">["courses"][number];
 
-const LOCKED: Page[] = ["community", "chat", "voucher", "referral", "cert"];
+const LOCKED: Page[] = ["community", "chat", "profile", "voucher", "cert"];
 
 const rupiah = (n: number) => "Rp" + n.toLocaleString("id-ID");
 const fmtDate = (iso: string) =>
@@ -46,6 +52,21 @@ const initials = (name: string) =>
   name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "K";
 const roleLabel = (role: string) =>
   role === "admin" ? "Admin KEI" : role === "mentor" ? "Mentor" : "Member";
+
+// Centang verifikasi biru dari admin, tampil di samping nama anggota terverifikasi.
+function VerifiedBadge({ size = 16 }: { size?: number }) {
+  return (
+    <BadgeCheck
+      size={size}
+      color="#ffffff"
+      fill="#1d9bf0"
+      strokeWidth={2.2}
+      style={{ verticalAlign: -3, flex: "none" }}
+      aria-label="Akun terverifikasi"
+      role="img"
+    />
+  );
+}
 
 const COURSE_COVERS: Record<string, { src: string; alt: string }> = {
   "level-1-fundamentals": {
@@ -130,9 +151,14 @@ export function App() {
   const [token, setToken] = useState<string>(() => localStorage.getItem("kei-token") ?? "");
   const [authOpen, setAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
+  // Pengunjung yang menekan "Bagikan Testimonimu" diarahkan login dulu,
+  // lalu dikembalikan ke form testimoni setelah berhasil masuk.
+  const [returnToTestimonial, setReturnToTestimonial] = useState(false);
+  const [testimonialFocusSignal, setTestimonialFocusSignal] = useState(0);
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
   const [chatTargetId, setChatTargetId] = useState<number | null>(null);
+  const [adminInitialTab, setAdminInitialTab] = useState<"sales" | "birthday">("sales");
   const toastTimer = useRef<number | undefined>(undefined);
 
   const showToast = (msg: string) => {
@@ -166,8 +192,14 @@ export function App() {
     go("chat");
   };
 
-  const openAuth = (tab: "login" | "register") => {
+  const goAdminBirthdays = () => {
+    setAdminInitialTab("birthday");
+    go("admin");
+  };
+
+  const openAuth = (tab: "login" | "register", forTestimonial = false) => {
     setAuthTab(tab);
+    setReturnToTestimonial(forTestimonial);
     setAuthOpen(true);
     setDrawer(false);
   };
@@ -178,6 +210,12 @@ export function App() {
     setAuthOpen(false);
     void queryClient.invalidateQueries();
     showToast(`Selamat datang, ${name}! Kamu sudah masuk.`);
+    if (returnToTestimonial) {
+      setReturnToTestimonial(false);
+      setPage("home");
+      setDrawer(false);
+      setTestimonialFocusSignal((s) => s + 1);
+    }
   };
 
   const logout = useMutation({
@@ -197,7 +235,10 @@ export function App() {
       key={p}
       type="button"
       className={page === p ? "active" : ""}
-      onClick={() => go(p)}
+      onClick={() => {
+        if (p === "admin") setAdminInitialTab("sales");
+        go(p);
+      }}
       aria-label={label}
     >
       {icon}
@@ -232,9 +273,10 @@ export function App() {
           {navItem("community", "Community", <Users size={18} />)}
           {navItem("chat", "Pesan", <MessagesSquare size={18} />, me?.unreadMessages ?? 0)}
           {navItem("live", "Live Class", <Video size={18} />)}
+          {navItem("profile", "Profil Saya", <UserRound size={18} />)}
           <div className="navlabel">Pertumbuhan</div>
-          {navItem("voucher", "Voucher & Reward", <Ticket size={18} />)}
-          {navItem("referral", "Referral", <Gift size={18} />)}
+          {navItem("voucher", "Voucher & Referral", <Ticket size={18} />)}
+          {navItem("store", "Store", <ShoppingBag size={18} />)}
           {navItem("cert", "Certification", <Trophy size={18} />)}
           <div className="navlabel">Dukungan</div>
           {navItem("feedback", "Feedback KEI", <Heart size={18} />)}
@@ -252,7 +294,7 @@ export function App() {
           {user ? (
             <>
               <div className="who">
-                <b>{user.name}</b>
+                <b>{user.name}{user.verified ? <> <VerifiedBadge /></> : null}</b>
                 {user.role === "admin" ? (
                   <span className="pill" style={{ background: "var(--lime)", color: "var(--deep)" }}>
                     Admin
@@ -313,14 +355,16 @@ export function App() {
                 <button
                   type="button"
                   className="btn soft small"
-                  onClick={() => go("home")}
-                  aria-label={`Saldo koin ${user.coinBalance} koin. Buka Beranda untuk klaim dan top up koin`}
+                  onClick={() => go("store")}
+                  aria-label={`Saldo koin ${user.coinBalance} koin. Buka Store untuk klaim dan top up koin`}
                 >
                   <Coins size={16} /> {user.coinBalance.toLocaleString("id-ID")} koin
                 </button>
                 <div className="avatar" aria-hidden>{initials(user.name)}</div>
                 <div className="top-user-name">
-                  <b style={{ display: "block", lineHeight: 1.15 }}>{user.name}</b>
+                  <b style={{ display: "block", lineHeight: 1.15 }}>
+                    {user.name}{user.verified ? <> <VerifiedBadge size={15} /></> : null}
+                  </b>
                   {user.role === "admin" ? (
                     <span className="pill">Admin</span>
                   ) : (
@@ -350,7 +394,16 @@ export function App() {
         </header>
 
         {page === "home" && (
-          <HomePage me={me} user={user} go={go} openAuth={openAuth} token={token} showToast={showToast} />
+          <HomePage
+            me={me}
+            user={user}
+            go={go}
+            openAuth={openAuth}
+            token={token}
+            showToast={showToast}
+            testimonialFocusSignal={testimonialFocusSignal}
+            onOpenBirthdays={goAdminBirthdays}
+          />
         )}
         {page === "learning" && (
           <LearningPage token={token} user={user} openAuth={openAuth} search={search} showToast={showToast} />
@@ -375,13 +428,18 @@ export function App() {
           <CommunityPage token={token} user={user} me={me} showToast={showToast} />
         )}
         {page === "chat" && user && (
-          <ChatPage token={token} user={user} showToast={showToast} initialContactId={chatTargetId} />
+          <ChatPage token={token} user={user} showToast={showToast} initialContactId={chatTargetId} go={go} />
         )}
         {page === "live" && (
           <LivePage token={token} user={user} openAuth={openAuth} showToast={showToast} />
         )}
-        {page === "voucher" && user && <VoucherPage token={token} showToast={showToast} />}
-        {page === "referral" && user && <ReferralPage token={token} showToast={showToast} />}
+        {page === "profile" && user && (
+          <ProfilePage key={user.id} token={token} user={user} showToast={showToast} />
+        )}
+        {page === "voucher" && user && <VoucherReferralPage token={token} showToast={showToast} />}
+        {page === "store" && (
+          <StorePage token={token} user={user} openAuth={openAuth} showToast={showToast} />
+        )}
         {page === "cert" && user && <CertPage token={token} user={user} showToast={showToast} />}
         {page === "feedback" && (
           <FeedbackPage token={token} user={user} openAuth={openAuth} showToast={showToast} />
@@ -393,7 +451,12 @@ export function App() {
           <CorporatePage token={token} showToast={showToast} go={go} />
         )}
         {page === "admin" && user?.role === "admin" && (
-          <AdminDashboardPage token={token} showToast={showToast} />
+          <AdminDashboardPage
+            key={adminInitialTab}
+            token={token}
+            showToast={showToast}
+            initialTab={adminInitialTab}
+          />
         )}
         {page === "admin" && user?.role !== "admin" && (
           <main className="page">
@@ -419,7 +482,20 @@ export function App() {
       </section>
 
       {authOpen && (
-        <AuthModal tab={authTab} setTab={setAuthTab} close={() => setAuthOpen(false)} onAuthed={onAuthed} />
+        <AuthModal
+          tab={authTab}
+          setTab={setAuthTab}
+          close={() => {
+            setAuthOpen(false);
+            setReturnToTestimonial(false);
+          }}
+          onAuthed={onAuthed}
+          notice={
+            returnToTestimonial
+              ? "Untuk membagikan testimoni, masuk atau daftar dulu. Setelah berhasil, kamu akan kembali ke form testimoni."
+              : undefined
+          }
+        />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
@@ -429,12 +505,13 @@ export function App() {
 // ---------- auth ----------
 
 function AuthModal({
-  tab, setTab, close, onAuthed,
+  tab, setTab, close, onAuthed, notice,
 }: {
   tab: "login" | "register";
   setTab: (t: "login" | "register") => void;
   close: () => void;
   onAuthed: (token: string, name: string) => void;
+  notice?: string;
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -442,6 +519,7 @@ function AuthModal({
   const [role, setRole] = useState<"member" | "mentor">("member");
   const [headline, setHeadline] = useState("");
   const [city, setCity] = useState("");
+  const [birthDate, setBirthDate] = useState("");
   const [referralCode, setReferralCode] = useState("");
   const [error, setError] = useState("");
 
@@ -449,7 +527,7 @@ function AuthModal({
     mutationFn: async () =>
       tab === "login"
         ? await api.login({ email, password })
-        : await api.register({ name, email, password, role, headline, city, referralCode }),
+        : await api.register({ name, email, password, role, headline, city, birthDate, referralCode }),
     onSuccess: (data) => onAuthed(data.token, data.user.name),
     onError: (e) => setError(errText(e)),
   });
@@ -472,6 +550,7 @@ function AuthModal({
         <p className="sub" style={{ margin: 0 }}>
           Akun didaftarkan langsung di situs ini dengan email dan kata sandi.
         </p>
+        {notice && <div className="form-ok" role="status">{notice}</div>}
         <div className="tabs" role="tablist" aria-label="Pilih masuk atau daftar">
           <button type="button" role="tab" aria-selected={tab === "login"}
             className={tab === "login" ? "active" : ""} onClick={() => { setTab("login"); setError(""); }}>
@@ -500,6 +579,13 @@ function AuthModal({
               <label className="flabel" htmlFor="auth-city">Kota (opsional)</label>
               <input id="auth-city" className="field" value={city} {...FIELDS.register.city}
                 onChange={(e) => setCity(e.target.value)} placeholder="Mis. Jakarta" />
+              <label className="flabel" htmlFor="auth-birthdate">Tanggal lahir (opsional)</label>
+              <input id="auth-birthdate" className="field" value={birthDate} {...FIELDS.register.birthDate}
+                type="date" onChange={(e) => setBirthDate(e.target.value)} />
+              <p className="sub" style={{ fontSize: 12.5, margin: "-4px 0 10px" }}>
+                Isi tanggal lahirmu supaya KEI Team bisa mengirim ucapan selamat ulang
+                tahun otomatis di hari ulang tahunmu. Bisa juga dilengkapi nanti di Profil Saya.
+              </p>
             </>
           )}
           <label className="flabel" htmlFor="auth-email">Email</label>
@@ -515,6 +601,9 @@ function AuthModal({
               <label className="flabel" htmlFor="auth-referral">Kode referral teman (opsional)</label>
               <input id="auth-referral" className="field" value={referralCode} {...FIELDS.register.referralCode}
                 onChange={(e) => setReferralCode(e.target.value)} placeholder="Mis. KEI-BUDI12AB" />
+              <p style={{ fontSize: 13.5, margin: "0 0 8px", color: "var(--accent-dark)", fontWeight: 700 }}>
+                Daftar pakai kode referral teman dan dapatkan 50 koin.
+              </p>
               <p className="sub" style={{ fontSize: 12.5, margin: "0 0 8px" }}>
                 Akun baru terdaftar sebagai member atau mentor. Peran admin diberikan oleh admin KEI.
               </p>
@@ -530,19 +619,148 @@ function AuthModal({
   );
 }
 
+// ---------- profil saya ----------
+
+const fmtBirthDate = (isoDate: string) =>
+  new Date(`${isoDate}T00:00:00`).toLocaleDateString("id-ID", {
+    day: "numeric", month: "long", year: "numeric",
+  });
+
+function ProfilePage({
+  token, user, showToast,
+}: {
+  token: string;
+  user: User;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(user.name);
+  const [headline, setHeadline] = useState(user.headline);
+  const [city, setCity] = useState(user.city);
+  const [birthDate, setBirthDate] = useState(user.birthDate ?? "");
+  const [error, setError] = useState("");
+
+  const save = useMutation({
+    mutationFn: () => api.updateProfile({ token, name, headline, city, birthDate }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+      showToast("Profil tersimpan. Terima kasih sudah melengkapi data dirimu!");
+    },
+    onError: (e) => setError(errText(e)),
+  });
+
+  return (
+    <main className="page">
+      <div className="eyebrow">Akun Saya</div>
+      <h1 className="title">Profil Saya</h1>
+      <p className="sub">
+        Kelola nama, headline, kota, dan tanggal lahirmu. Tanggal lahir dipakai KEI Team
+        untuk mengirim ucapan selamat ulang tahun otomatis ke halaman Pesanmu.
+      </p>
+
+      {!user.birthDate && (
+        <section
+          className="card birthday-banner soft"
+          aria-label="Pengingat melengkapi tanggal lahir"
+          style={{ marginTop: 20 }}
+        >
+          <span className="birthday-banner-icon" aria-hidden><Cake size={24} /></span>
+          <span style={{ flex: 1, minWidth: 220 }}>
+            <b style={{ display: "block", fontSize: 16 }}>Tanggal lahirmu belum diisi</b>
+            <span className="sub" style={{ fontSize: 14 }}>
+              Ucapan ulang tahun otomatis hanya bisa terkirim bila tanggal lahir sudah
+              diisi. Isi kolom tanggal lahir di bawah ini, lalu simpan.
+            </span>
+          </span>
+        </section>
+      )}
+
+      <section className="card" style={{ marginTop: 20, maxWidth: 640 }} aria-label="Form profil">
+        <div className="meta" style={{ marginBottom: 16 }}>
+          <span className="avatar" aria-hidden>{initials(user.name)}</span>
+          <span>
+            <b style={{ display: "block" }}>
+              {user.name}{user.verified ? <> <VerifiedBadge /></> : null}
+            </b>
+            <small>
+              {roleLabel(user.role)} • {user.email} • Kode referral {user.referralCode}
+            </small>
+          </span>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!name.trim()) {
+              setError("Nama tidak boleh kosong.");
+              return;
+            }
+            setError("");
+            save.mutate();
+          }}
+        >
+          <label className="flabel" htmlFor="profile-name">Nama lengkap</label>
+          <input
+            id="profile-name" className="field" value={name} {...FIELDS.updateProfile.name}
+            required onChange={(e) => setName(e.target.value)} autoComplete="name"
+          />
+          <label className="flabel" htmlFor="profile-headline">Headline / keahlian</label>
+          <input
+            id="profile-headline" className="field" value={headline}
+            {...FIELDS.updateProfile.headline}
+            onChange={(e) => setHeadline(e.target.value)}
+            placeholder="Mis. Excel • Data • Finance"
+          />
+          <label className="flabel" htmlFor="profile-city">Kota</label>
+          <input
+            id="profile-city" className="field" value={city} {...FIELDS.updateProfile.city}
+            onChange={(e) => setCity(e.target.value)} placeholder="Mis. Jakarta"
+          />
+          <label className="flabel" htmlFor="profile-birthdate">Tanggal lahir</label>
+          <input
+            id="profile-birthdate" className="field" value={birthDate}
+            {...FIELDS.updateProfile.birthDate} type="date"
+            onChange={(e) => setBirthDate(e.target.value)}
+          />
+          <p className="sub" style={{ fontSize: 13, margin: "-4px 0 12px" }}>
+            {user.birthDate
+              ? `Tanggal lahir tersimpan: ${fmtBirthDate(user.birthDate)}. Di hari ulang tahunmu, KEI Team akan mengirim ucapan otomatis ke halaman Pesan.`
+              : "Belum ada tanggal lahir tersimpan. Kosongkan bila belum ingin mengisinya."}
+          </p>
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <button type="submit" className="btn primary" disabled={save.isPending}>
+            {save.isPending ? "Menyimpan…" : "Simpan Profil"}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
 // ---------- beranda ----------
 
 function HomePage({
-  me, user, go, openAuth, token, showToast,
+  me, user, go, openAuth, token, showToast, testimonialFocusSignal, onOpenBirthdays,
 }: {
   me: Me | undefined;
   user: User | null;
   go: (p: Page) => void;
-  openAuth: (t: "login" | "register") => void;
+  openAuth: (t: "login" | "register", forTestimonial?: boolean) => void;
   token: string;
   showToast: (m: string) => void;
+  testimonialFocusSignal: number;
+  onOpenBirthdays: () => void;
 }) {
   const catalog = useQuery({ queryKey: ["catalog", token], queryFn: () => api.getCatalog({ token }) });
+  const showcase = useQuery({
+    queryKey: ["home-showcase", token],
+    queryFn: () => api.homeShowcase({ token }),
+  });
+  const featuredTestimonials = showcase.data?.testimonials ?? [];
+  const partners = showcase.data?.partners ?? [];
+  // Carousel otomatis: isi diulang secukupnya agar satu putaran selalu
+  // lebih lebar dari layar, sehingga loop-nya mulus walau datanya sedikit.
+  const testimonialCopies = Math.max(1, Math.ceil(6 / Math.max(1, featuredTestimonials.length)));
+  const partnerCopies = Math.max(1, Math.ceil(8 / Math.max(1, partners.length)));
   const myCourses = (catalog.data?.courses ?? []).filter((c) => c.enrolled);
   const totalLessons = myCourses.reduce((s, c) => s + c.lessons.length, 0);
   const doneLessons = myCourses.reduce((s, c) => s + c.doneCount, 0);
@@ -553,11 +771,11 @@ function HomePage({
     ["community", <Users size={18} />, "Community", "Diskusi, study group, sharing, mentoring, alumni dan networking daerah."],
     ["chat", <MessagesSquare size={18} />, "Pesan Langsung", "Cari anggota, chat antar member dan mentor, kirim gift memakai koin."],
     ["live", <Video size={18} />, "Live Class", "Webinar, workshop dan live learning dengan mentor."],
-    ["voucher", <Ticket size={18} />, "Reward & Voucher", "Klaim voucher, redeem kode, dan kumpulkan points."],
-    ["referral", <Gift size={18} />, "Referral & Partner", "Ajak teman bergabung dan dapatkan points referral."],
+    ["voucher", <Ticket size={18} />, "Voucher & Referral", "Klaim voucher diskon, lihat kode referralmu, dan ajak teman untuk dapat 100 koin."],
     ["cert", <Award size={18} />, "Certification", "Assessment dan bukti kompetensi berdasarkan learning path."],
     ["feedback", <Heart size={18} />, "Feedback KEI", "Masukan langsung untuk kurikulum, mentor, LMS, dan layanan."],
     ["mentor", <GraduationCap size={18} />, "Mentor Pool", "Temukan mentor berdasarkan keahlian dan kota."],
+    ["store", <ShoppingBag size={18} />, "Store", "Top up koin dan merchandise KEI, bayar pakai koin atau transfer."],
   ];
 
   return (
@@ -617,7 +835,41 @@ function HomePage({
         </div>
       </div>
 
-      {user && <CoinWalletCard token={token} showToast={showToast} />}
+      {user?.role === "admin" && (me?.birthdayTodayCount ?? 0) > 0 && (
+        <section className="card birthday-banner" aria-label="Pengingat ulang tahun member hari ini">
+          <span className="birthday-banner-icon" aria-hidden><Cake size={24} /></span>
+          <span style={{ flex: 1, minWidth: 220 }}>
+            <b style={{ display: "block", fontSize: 17 }}>
+              Hari ini ada {me?.birthdayTodayCount} member yang berulang tahun
+            </b>
+            <span className="sub" style={{ fontSize: 14 }}>
+              {(me?.birthdayTodayNames ?? []).join(", ")}. Ucapan selamat ulang tahun
+              otomatis dari KEI Team sudah terkirim ke halaman Pesan mereka.
+            </span>
+          </span>
+          <button type="button" className="btn primary" onClick={onOpenBirthdays}>
+            Lihat Daftar Ulang Tahun
+          </button>
+        </section>
+      )}
+
+      {user && !user.birthDate && (
+        <section className="card birthday-banner soft" aria-label="Pengingat melengkapi tanggal lahir">
+          <span className="birthday-banner-icon" aria-hidden><Cake size={24} /></span>
+          <span style={{ flex: 1, minWidth: 220 }}>
+            <b style={{ display: "block", fontSize: 16 }}>Tanggal lahirmu belum diisi</b>
+            <span className="sub" style={{ fontSize: 14 }}>
+              Lengkapi tanggal lahir di profil supaya KEI Team bisa mengirim ucapan
+              selamat ulang tahun otomatis di hari ulang tahunmu.
+            </span>
+          </span>
+          <button type="button" className="btn soft" onClick={() => go("profile")}>
+            Isi Tanggal Lahir
+          </button>
+        </section>
+      )}
+
+      {user && <CoinWalletCard token={token} showToast={showToast} onOpenStore={() => go("store")} />}
 
       <h2 style={{ marginTop: 34, fontSize: 24 }}>Semua kebutuhanmu dalam satu tempat</h2>
       <div className="feature-grid">
@@ -628,7 +880,289 @@ function HomePage({
           </button>
         ))}
       </div>
+
+      {/* Testimoni terpilih publik: bisa dibaca siapa pun tanpa login. */}
+      <section aria-label="Testimoni terpilih member KEI">
+        <div className="section-head">
+          <h2>Testimoni Member</h2>
+          <p>Cerita pilihan dari member dan perusahaan yang belajar bersama KEI.</p>
+        </div>
+        {featuredTestimonials.length === 0 ? (
+          <div className="card empty" style={{ padding: "26px 20px" }}>
+            <b>Belum ada testimoni terpilih</b>
+            Testimoni pilihan member akan ditampilkan di sini dan bisa dibaca siapa saja.
+          </div>
+        ) : (
+          <div
+            className="marquee marquee-right"
+            role="region"
+            aria-label="Carousel testimoni member yang bergeser otomatis ke kanan"
+          >
+            <div
+              className="marquee-track"
+              style={{ animationDuration: `${featuredTestimonials.length * testimonialCopies * 7}s` }}
+            >
+              {[0, 1].map((half) => (
+                <div
+                  key={half}
+                  className="marquee-half"
+                  aria-hidden={half === 1 ? true : undefined}
+                >
+                  {Array.from({ length: testimonialCopies }).flatMap((_, copy) =>
+                    featuredTestimonials.map((t) => (
+                      <article
+                        key={`${half}-${copy}-${t.id}`}
+                        className="card testimonial-card marquee-card"
+                        aria-hidden={copy > 0 ? true : undefined}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 10,
+                          }}
+                        >
+                          <Quote size={22} style={{ color: "var(--accent)" }} aria-hidden />
+                          {t.isExample && <span className="pill amber">CONTOH</span>}
+                        </div>
+                        <p className="testimonial-body">{t.body}</p>
+                        <div className="meta" style={{ marginTop: "auto" }}>
+                          <span className="avatar" aria-hidden>{initials(t.displayName)}</span>
+                          <span>
+                            <b style={{ display: "block", fontSize: 14.5 }}>
+                              {t.displayName}{t.authorVerified ? <> <VerifiedBadge size={15} /></> : null}
+                            </b>
+                            <small>{t.sourceLabel || t.courseTitle || "Member KEI"}</small>
+                          </span>
+                        </div>
+                      </article>
+                    )),
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <TestimonialForm
+        token={token}
+        user={user}
+        courses={catalog.data?.courses ?? []}
+        openAuth={openAuth}
+        showToast={showToast}
+        focusSignal={testimonialFocusSignal}
+      />
+
+      {partners.length > 0 && (
+        <section aria-label="Perusahaan partner KEI" style={{ marginTop: 40 }}>
+          <div className="section-head" style={{ textAlign: "center" }}>
+            <h2>Dipercaya oleh Perusahaan</h2>
+            <p style={{ margin: "0 auto" }}>
+              Perusahaan yang sudah mengikuti kegiatan dan pelatihan bersama KEI.
+            </p>
+          </div>
+          <div
+            className="marquee marquee-left"
+            role="region"
+            aria-label="Carousel logo perusahaan partner yang bergeser otomatis ke kiri"
+          >
+            <div
+              className="marquee-track"
+              style={{ animationDuration: `${partners.length * partnerCopies * 4.5}s` }}
+            >
+              {[0, 1].map((half) => (
+                <div
+                  key={half}
+                  className="marquee-half"
+                  aria-hidden={half === 1 ? true : undefined}
+                >
+                  {Array.from({ length: partnerCopies }).flatMap((_, copy) =>
+                    partners.map((p) => (
+                      <figure
+                        key={`${half}-${copy}-${p.id}`}
+                        className="partner-logo marquee-logo"
+                        aria-hidden={copy > 0 ? true : undefined}
+                      >
+                        {p.logoUrl ? (
+                          <img src={p.logoUrl} alt={`Logo ${p.name}`} loading="lazy" />
+                        ) : (
+                          <span className="partner-name-only">{p.name}</span>
+                        )}
+                        <figcaption>{p.name}</figcaption>
+                      </figure>
+                    )),
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
     </main>
+  );
+}
+
+function TestimonialForm({
+  token, user, courses, openAuth, showToast, focusSignal,
+}: {
+  token: string;
+  user: User | null;
+  courses: Course[];
+  openAuth: (t: "login" | "register", forTestimonial?: boolean) => void;
+  showToast: (m: string) => void;
+  focusSignal: number;
+}) {
+  const queryClient = useQueryClient();
+  const [displayName, setDisplayName] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
+  const [courseId, setCourseId] = useState<number | "">("");
+  const [body, setBody] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (user && !nameTouched && displayName === "") setDisplayName(user.name);
+  }, [user, nameTouched, displayName]);
+
+  // Setelah login dari tombol "Bagikan Testimonimu", kembali ke form ini:
+  // gulir ke form dan fokuskan kolom isi testimoni (sekali per login).
+  const handledFocusRef = useRef(0);
+  useEffect(() => {
+    if (!user || focusSignal === 0 || handledFocusRef.current === focusSignal) return;
+    handledFocusRef.current = focusSignal;
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById("bagikan-testimoni")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById("testi-body")?.focus({ preventScroll: true });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [user, focusSignal]);
+
+  const submit = useMutation({
+    mutationFn: () =>
+      api.submitTestimonial({
+        token,
+        displayName,
+        body,
+        courseId: courseId === "" ? null : courseId,
+      }),
+    onSuccess: () => {
+      setBody("");
+      setCourseId("");
+      void queryClient.invalidateQueries();
+      showToast(
+        "Testimonimu terkirim. Terima kasih! Testimoni terpilih akan ditampilkan di Beranda.",
+      );
+    },
+    onError: (e) => setError(errText(e)),
+  });
+
+  return (
+    <section
+      id="bagikan-testimoni"
+      className="card"
+      style={{ marginTop: 40, scrollMarginTop: 84 }}
+      aria-label="Bagikan testimonimu"
+    >
+      <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
+        <div className="placement-icon" aria-hidden>
+          <Quote size={28} />
+        </div>
+        <div style={{ flex: 1, minWidth: 240 }}>
+          <h2 style={{ margin: "2px 0 4px", fontSize: 23 }}>Bagikan Testimonimu</h2>
+          <p className="sub" style={{ margin: 0, maxWidth: 640 }}>
+            Sudah belajar atau ikut kegiatan bersama KEI? Ceritakan pengalamanmu —
+            testimoni terpilih akan ditampilkan di Beranda.
+          </p>
+        </div>
+      </div>
+      {user ? (
+        <form
+          style={{ marginTop: 18 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!displayName.trim()) {
+              setError("Isi nama tampil terlebih dahulu.");
+              return;
+            }
+            if (!body.trim()) {
+              setError("Tulis testimonimu terlebih dahulu.");
+              return;
+            }
+            setError("");
+            submit.mutate();
+          }}
+        >
+          <div className="form-2col">
+            <div>
+              <label className="flabel" htmlFor="testi-name">Nama tampil</label>
+              <input
+                id="testi-name"
+                className="field"
+                value={displayName}
+                {...FIELDS.submitTestimonial.displayName}
+                onChange={(e) => {
+                  setNameTouched(true);
+                  setDisplayName(e.target.value);
+                }}
+                placeholder="Nama yang ditampilkan di Beranda"
+              />
+            </div>
+            <div>
+              <label className="flabel" htmlFor="testi-course">Course yang diikuti (opsional)</label>
+              <select
+                id="testi-course"
+                className="field"
+                value={courseId}
+                onChange={(e) => setCourseId(e.target.value === "" ? "" : Number(e.target.value))}
+              >
+                <option value="">Tanpa course</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>{c.title}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <label className="flabel" htmlFor="testi-body">Isi testimoni</label>
+          <textarea
+            id="testi-body"
+            className="field"
+            style={{ height: 110 }}
+            value={body}
+            {...FIELDS.submitTestimonial.body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder="Ceritakan pengalamanmu belajar bersama KEI…"
+          />
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <button type="submit" className="btn primary" disabled={submit.isPending}>
+            <Send size={16} /> {submit.isPending ? "Mengirim…" : "Kirim Testimoni"}
+          </button>
+        </form>
+      ) : (
+        <div style={{ marginTop: 16, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <span className="sub" style={{ fontSize: 14 }}>
+            Testimoni terpilih di atas bisa dibaca tanpa login. Masuk dulu hanya
+            jika kamu ingin membagikan testimonimu.
+          </span>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => openAuth("login", true)}
+          >
+            <Quote size={16} /> Bagikan Testimonimu
+          </button>
+          <button
+            type="button"
+            className="btn outline"
+            onClick={() => openAuth("register", true)}
+          >
+            Daftar Akun
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -1662,7 +2196,7 @@ function CourseModal({
               <span className="sub">Harga kursus</span>
               <span className="price">{rupiah(course.price)}</span>
             </div>
-            <label className="flabel" htmlFor="checkout-voucher">Kode voucher (opsional, klaim dulu di menu Voucher)</label>
+            <label className="flabel" htmlFor="checkout-voucher">Kode voucher (opsional, klaim dulu di menu Voucher &amp; Referral)</label>
             <input id="checkout-voucher" className="field" value={voucherCode} {...FIELDS.checkout.voucherCode}
               onChange={(e) => setVoucherCode(e.target.value)} placeholder="Mis. KEI-WELCOME20" />
             <button type="button" className="btn primary" style={{ width: "100%" }}
@@ -1779,7 +2313,7 @@ function CommunityPage({
               <div className="meta">
                 <div className="avatar" aria-hidden>{initials(p.authorName)}</div>
                 <div>
-                  <b>{p.authorName}</b> <span className="pill">{roleLabel(p.authorRole)}</span>
+                  <b>{p.authorName}</b>{p.authorVerified ? <> <VerifiedBadge /></> : null} <span className="pill">{roleLabel(p.authorRole)}</span>
                   <br /><small>{fmtDateTime(p.createdAt)}</small>
                 </div>
               </div>
@@ -1811,7 +2345,7 @@ function CommunityPage({
                 <div key={c.id} className="comment">
                   <div className="avatar" aria-hidden>{initials(c.authorName)}</div>
                   <div className="comment-bubble">
-                    <b>{c.authorName}</b> <small className="sub">• {fmtDateTime(c.createdAt)}</small>
+                    <b>{c.authorName}</b>{c.authorVerified ? <> <VerifiedBadge size={14} /></> : null} <small className="sub">• {fmtDateTime(c.createdAt)}</small>
                     <div style={{ whiteSpace: "pre-wrap" }}>{c.body}</div>
                   </div>
                 </div>
@@ -1926,15 +2460,18 @@ const COIN_TX_LABEL: Record<string, string> = {
   topup: "Top up",
   gift_terkirim: "Gift terkirim",
   gift_diterima: "Gift diterima",
+  bonus_referral: "Bonus referral",
+  beli_merchandise: "Beli merchandise",
 };
 
 function CoinWalletCard({
-  token, showToast,
+  token, showToast, onOpenStore,
 }: {
   token: string;
   showToast: (m: string) => void;
+  onOpenStore?: () => void;
 }) {
-  const { wallet, claim, topup, confirmTopup } = useCoinActions(token, showToast);
+  const { wallet, claim } = useCoinActions(token, showToast);
   const data = wallet.data;
   const remaining = useCountdown(data?.canClaim ? null : (data?.nextClaimAt ?? null));
   const canClaim = Boolean(data?.canClaim) || remaining <= 0;
@@ -1948,9 +2485,10 @@ function CoinWalletCard({
         <div style={{ flex: 1, minWidth: 220 }}>
           <h2 style={{ margin: 0, fontSize: 22 }}>Koin Saya</h2>
           <p className="sub" style={{ margin: "6px 0 0", fontSize: 14 }}>
-            Koin dipakai untuk mengirim gift ke anggota dan mentor. Klaim{" "}
+            Koin dipakai untuk mengirim gift ke anggota dan mentor, serta membeli
+            merchandise. Klaim{" "}
             <b style={{ color: "var(--text)" }}>+{data?.claimAmount ?? 10} koin</b> setiap 1 jam,
-            atau top up paket koin di bawah ini.
+            atau top up paket koin di tab Store.
           </p>
         </div>
         <div style={{ textAlign: "right" }}>
@@ -1981,54 +2519,13 @@ function CoinWalletCard({
         )}
       </div>
 
-      <h3 style={{ margin: "22px 0 8px", fontSize: 17 }}>Top Up Koin</h3>
-      <p className="sub" style={{ fontSize: 13.5, marginTop: 0 }}>
-        Pilih paket, transfer manual ke KEI, lalu konfirmasi "Saya Sudah Membayar" —
-        koin langsung masuk ke saldo.
-      </p>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        {(data?.packages ?? [])
-          .filter((pkg) => pkg.active)
-          .map((pkg) => (
-            <button
-              key={pkg.id}
-              type="button"
-              className="btn outline"
-              disabled={topup.isPending}
-              onClick={() => topup.mutate(pkg.id)}
-              aria-label={`Top up ${pkg.coins} koin seharga ${rupiah(pkg.price)}`}
-            >
-              <Coins size={16} /> {pkg.coins.toLocaleString("id-ID")} koin — {rupiah(pkg.price)}
-            </button>
-          ))}
-        {data && data.packages.filter((pkg) => pkg.active).length === 0 && (
-          <span className="sub" style={{ fontSize: 14 }}>Paket top up sedang tidak tersedia.</span>
-        )}
-      </div>
-
-      {(data?.pendingTopups ?? []).map((o) => (
-        <div
-          key={o.id}
-          style={{
-            display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginTop: 14,
-            background: "#fffaf0", border: "1px solid #f3d29a", borderRadius: 12, padding: "12px 14px",
-          }}
-        >
-          <span style={{ flex: 1, minWidth: 200, fontSize: 14 }}>
-            Top up <b>{o.coins.toLocaleString("id-ID")} koin</b> — <b>{rupiah(o.amount)}</b>{" "}
-            <span className="sub">({fmtDateTime(o.createdAt)})</span>
-          </span>
-          <button
-            type="button"
-            className="btn primary small"
-            disabled={confirmTopup.isPending}
-            onClick={() => confirmTopup.mutate(o.id)}
-            aria-label={`Konfirmasi pembayaran top up ${o.coins} koin`}
-          >
-            Saya Sudah Membayar
+      {onOpenStore && (
+        <div style={{ marginTop: 16 }}>
+          <button type="button" className="btn outline" onClick={onOpenStore}>
+            <ShoppingBag size={16} /> Top Up Koin di Store
           </button>
         </div>
-      ))}
+      )}
 
       <h3 style={{ margin: "22px 0 4px", fontSize: 17 }}>Riwayat Koin</h3>
       {wallet.isPending ? (
@@ -2070,7 +2567,7 @@ function GiftModal({
   showToast: (m: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const { wallet, claim, topup, confirmTopup } = useCoinActions(token, showToast);
+  const { wallet, claim } = useCoinActions(token, showToast);
   const [giftKey, setGiftKey] = useState<GiftKey>("kopi");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -2164,7 +2661,7 @@ function GiftModal({
           <div className="form-error" role="alert">
             Saldo koin tidak cukup: gift {selected.name} butuh {selected.cost} koin,
             saldo kamu {balance.toLocaleString("id-ID")} koin. Klaim koin per jam atau
-            top up koin dulu, ya.
+            top up koin di tab Store dulu, ya.
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
               <button
                 type="button"
@@ -2178,40 +2675,7 @@ function GiftModal({
                   ? `Klaim Koin (+${wallet.data?.claimAmount ?? 10})`
                   : `Klaim lagi dalam ${fmtCountdown(remaining)}`}
               </button>
-              {(wallet.data?.packages ?? [])
-                .filter((pkg) => pkg.active)
-                .map((pkg) => (
-                  <button
-                    key={pkg.id}
-                    type="button"
-                    className="btn outline small"
-                    disabled={topup.isPending}
-                    onClick={() => topup.mutate(pkg.id)}
-                    aria-label={`Top up ${pkg.coins} koin seharga ${rupiah(pkg.price)}`}
-                  >
-                    Top up {pkg.coins.toLocaleString("id-ID")} koin — {rupiah(pkg.price)}
-                  </button>
-                ))}
             </div>
-            {(wallet.data?.pendingTopups ?? []).map((o) => (
-              <div
-                key={o.id}
-                style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}
-              >
-                <span>
-                  Top up {o.coins.toLocaleString("id-ID")} koin ({rupiah(o.amount)}) menunggu pembayaran.
-                </span>
-                <button
-                  type="button"
-                  className="btn primary small"
-                  disabled={confirmTopup.isPending}
-                  onClick={() => confirmTopup.mutate(o.id)}
-                  aria-label={`Konfirmasi pembayaran top up ${o.coins} koin`}
-                >
-                  Saya Sudah Membayar
-                </button>
-              </div>
-            ))}
           </div>
         )}
         {error && <div className="form-error" role="alert">{error}</div>}
@@ -2241,12 +2705,13 @@ function GiftModal({
 // ---------- pesan antar anggota & gift ----------
 
 function ChatPage({
-  token, user, showToast, initialContactId,
+  token, user, showToast, initialContactId, go,
 }: {
   token: string;
   user: User;
   showToast: (m: string) => void;
   initialContactId: number | null;
+  go: (p: Page) => void;
 }) {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<number | null>(initialContactId);
@@ -2342,7 +2807,7 @@ function ChatPage({
                   aria-label={`Chat dengan ${c.name}`}>
                   <div className="avatar" aria-hidden>{initials(c.name)}</div>
                   <span className="grow">
-                    <b>{c.name}</b> <span className="pill">{roleLabel(c.role)}</span>
+                    <b>{c.name}</b>{c.verified ? <> <VerifiedBadge /></> : null} <span className="pill">{roleLabel(c.role)}</span>
                     <span className="last">
                       {c.lastMessage || c.headline || "Mulai percakapan"}
                     </span>
@@ -2360,7 +2825,7 @@ function ChatPage({
               <span style={{ flex: 1, minWidth: 180 }}>
                 {selected ? (
                   <>
-                    {selected.name} — {roleLabel(selected.role)}
+                    {selected.name}{selected.verified ? <> <VerifiedBadge /></> : null} — {roleLabel(selected.role)}
                     <small className="sub" style={{ display: "block", fontWeight: 600, fontFamily: "system-ui, sans-serif" }}>
                       {[selected.headline, selected.city].filter(Boolean).join(" • ")}
                       {selected.giftReceivedCount > 0 &&
@@ -2452,7 +2917,7 @@ function ChatPage({
         </div>
       )}
 
-      <CoinWalletCard token={token} showToast={showToast} />
+      <CoinWalletCard token={token} showToast={showToast} onOpenStore={() => go("store")} />
 
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
         <section className="card" aria-label="Gift yang saya terima">
@@ -2722,13 +3187,403 @@ function TrainingProposalForm({
   );
 }
 
-// ---------- voucher ----------
 
-function VoucherPage({ token, showToast }: { token: string; showToast: (m: string) => void }) {
+// ---------- store: top up koin & merchandise KEI ----------
+
+const MERCH_COVERS: Record<string, { src: string; alt: string }> = {
+  "kaos-kei": { src: coverMerchKaos, alt: "Kaos hijau KEI" },
+  "hoodie-kei": { src: coverMerchHoodie, alt: "Hoodie hijau KEI" },
+  "tumbler-kei": { src: coverMerchTumbler, alt: "Tumbler hijau KEI" },
+  "mug-kei": { src: coverMerchMug, alt: "Mug keramik hijau KEI" },
+  "sticker-pack-kei": { src: coverMerchSticker, alt: "Paket stiker warna-warni KEI" },
+  "notebook-kei": { src: coverMerchNotebook, alt: "Notebook hijau KEI" },
+};
+
+type MerchItem = ApiResponse<typeof api, "storeCatalog">["items"][number];
+
+function StorePage({
+  token, user, openAuth, showToast,
+}: {
+  token: string;
+  user: User | null;
+  openAuth: (t: "login" | "register") => void;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const { wallet, claim, topup, confirmTopup } = useCoinActions(token, showToast);
+  const store = useQuery({
+    queryKey: ["store", token],
+    queryFn: () => api.storeCatalog({ token }),
+  });
+  const [checkoutItem, setCheckoutItem] = useState<MerchItem | null>(null);
+  const [payMethod, setPayMethod] = useState<"koin" | "transfer">("transfer");
+  const [checkoutError, setCheckoutError] = useState("");
+  const remaining = useCountdown(
+    wallet.data?.canClaim ? null : (wallet.data?.nextClaimAt ?? null),
+  );
+  const canClaim = Boolean(wallet.data?.canClaim) || remaining <= 0;
+  const balance = store.data?.coinBalance ?? wallet.data?.balance ?? user?.coinBalance ?? 0;
+
+  const buy = useMutation({
+    mutationFn: (v: { merchId: number; paymentMethod: "koin" | "transfer" }) =>
+      api.buyMerchandise({ token, ...v }),
+    onSuccess: (res) => {
+      setCheckoutItem(null);
+      setCheckoutError("");
+      void queryClient.invalidateQueries();
+      showToast(res.message);
+    },
+    onError: (e) => setCheckoutError(errText(e)),
+  });
+  const confirmMerch = useMutation({
+    mutationFn: (orderId: number) => api.confirmMerchPayment({ token, orderId }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries();
+      showToast(res.message);
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const pendingOrders = (store.data?.myOrders ?? []).filter(
+    (o) => o.status === "menunggu_pembayaran",
+  );
+  const pastOrders = (store.data?.myOrders ?? []).filter((o) => o.status === "lunas");
+
+  return (
+    <main className="page">
+      <div className="eyebrow">Store KEI</div>
+      <h1 className="title">Top up koin dan merchandise KEI.</h1>
+      <p className="sub" style={{ maxWidth: 760 }}>
+        Beli paket koin untuk gift dan merchandise, atau bawa pulang merchandise KEI —
+        bisa dibayar dengan koin (1 koin = Rp100) maupun transfer bank manual.
+      </p>
+
+      {/* ----- top up koin ----- */}
+      <section className="card" style={{ marginTop: 22 }} aria-label="Top up koin">
+        <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
+          <div className="placement-icon" aria-hidden>
+            <Coins size={30} />
+          </div>
+          <div style={{ flex: 1, minWidth: 220 }}>
+            <h2 style={{ margin: 0, fontSize: 22 }}>Top Up Koin</h2>
+            <p className="sub" style={{ margin: "6px 0 0", fontSize: 14 }}>
+              Koin dipakai untuk mengirim gift dan membeli merchandise. Klaim{" "}
+              <b style={{ color: "var(--text)" }}>+{wallet.data?.claimAmount ?? 10} koin</b>{" "}
+              setiap 1 jam, atau top up paket koin di bawah ini.
+            </p>
+          </div>
+          {user && (
+            <div style={{ textAlign: "right" }}>
+              <small className="sub">Saldo koin</small>
+              <div className="stat-num">{balance.toLocaleString("id-ID")} koin</div>
+            </div>
+          )}
+        </div>
+
+        {user ? (
+          <>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16, alignItems: "center" }}>
+              <button
+                type="button"
+                className="btn soft"
+                disabled={!canClaim || claim.isPending || wallet.isPending}
+                onClick={() => claim.mutate()}
+                aria-label="Klaim koin per jam"
+              >
+                <Coins size={17} />
+                {claim.isPending
+                  ? "Mengklaim…"
+                  : canClaim
+                    ? `Klaim Koin (+${wallet.data?.claimAmount ?? 10})`
+                    : `Klaim lagi dalam ${fmtCountdown(remaining)}`}
+              </button>
+            </div>
+            <p className="sub" style={{ fontSize: 13.5, margin: "16px 0 8px" }}>
+              Pilih paket, transfer manual ke KEI, lalu konfirmasi &ldquo;Saya Sudah
+              Membayar&rdquo; — koin langsung masuk ke saldo.
+            </p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              {(store.data?.packages ?? wallet.data?.packages ?? [])
+                .filter((pkg) => pkg.active)
+                .map((pkg) => (
+                  <button
+                    key={pkg.id}
+                    type="button"
+                    className="btn outline"
+                    disabled={topup.isPending}
+                    onClick={() => topup.mutate(pkg.id)}
+                    aria-label={`Top up ${pkg.coins} koin seharga ${rupiah(pkg.price)}`}
+                  >
+                    <Coins size={16} /> {pkg.coins.toLocaleString("id-ID")} koin — {rupiah(pkg.price)}
+                  </button>
+                ))}
+              {store.data && store.data.packages.filter((pkg) => pkg.active).length === 0 && (
+                <span className="sub" style={{ fontSize: 14 }}>
+                  Paket top up sedang tidak tersedia.
+                </span>
+              )}
+            </div>
+            {(wallet.data?.pendingTopups ?? []).map((o) => (
+              <div
+                key={o.id}
+                style={{
+                  display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginTop: 14,
+                  background: "#fffaf0", border: "1px solid #f3d29a", borderRadius: 12,
+                  padding: "12px 14px",
+                }}
+              >
+                <span style={{ flex: 1, minWidth: 200, fontSize: 14 }}>
+                  Top up <b>{o.coins.toLocaleString("id-ID")} koin</b> —{" "}
+                  <b>{rupiah(o.amount)}</b>{" "}
+                  <span className="sub">({fmtDateTime(o.createdAt)})</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn primary small"
+                  disabled={confirmTopup.isPending}
+                  onClick={() => confirmTopup.mutate(o.id)}
+                  aria-label={`Konfirmasi pembayaran top up ${o.coins} koin`}
+                >
+                  Saya Sudah Membayar
+                </button>
+              </div>
+            ))}
+          </>
+        ) : (
+          <div style={{ marginTop: 16, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <span className="sub" style={{ fontSize: 14 }}>
+              Masuk dulu untuk top up koin dan membeli merchandise.
+            </span>
+            <button type="button" className="btn primary small" onClick={() => openAuth("login")}>
+              Masuk
+            </button>
+            <button type="button" className="btn outline small" onClick={() => openAuth("register")}>
+              Daftar Akun
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* ----- merchandise ----- */}
+      <div className="section-head">
+        <h2>Merchandise KEI</h2>
+        <p>
+          Bayar dengan koin (saldo langsung terpotong) atau transfer bank manual dengan
+          konfirmasi &ldquo;Saya Sudah Membayar&rdquo;.
+        </p>
+      </div>
+      {store.isPending ? (
+        <p className="sub">Memuat merchandise…</p>
+      ) : (store.data?.items ?? []).length === 0 ? (
+        <div className="card empty">
+          <b>Belum ada merchandise</b>
+          Merchandise KEI akan tampil di sini begitu tersedia.
+        </div>
+      ) : (
+        <div className="grid" style={{ marginTop: 0 }}>
+          {(store.data?.items ?? []).map((item) => {
+            const cover = MERCH_COVERS[item.slug];
+            const soldOut = item.stock <= 0;
+            return (
+              <article key={item.id} className="card course">
+                <div className="cover">
+                  {item.coverUrl ? (
+                    <img src={item.coverUrl} alt={`Foto ${item.name}`} loading="lazy" />
+                  ) : cover ? (
+                    <img src={cover.src} alt={cover.alt} loading="lazy" />
+                  ) : null}
+                  {soldOut ? (
+                    <span className="pill amber cover-badge">HABIS</span>
+                  ) : (
+                    <span className="pill cover-badge">Stok {item.stock}</span>
+                  )}
+                </div>
+                <div className="body">
+                  <h3 style={{ marginTop: 0 }}>{item.name}</h3>
+                  <p className="sub" style={{ margin: "0 0 12px", fontSize: 14 }}>
+                    {item.description}
+                  </p>
+                  <div
+                    style={{
+                      marginTop: "auto", display: "flex", alignItems: "center",
+                      justifyContent: "space-between", gap: 10, flexWrap: "wrap",
+                    }}
+                  >
+                    <span>
+                      <span className="price">{rupiah(item.price)}</span>
+                      <small className="sub" style={{ display: "block" }}>
+                        atau {item.coinPrice.toLocaleString("id-ID")} koin
+                      </small>
+                    </span>
+                    <button
+                      type="button"
+                      className={`btn small ${soldOut ? "outline" : "primary"}`}
+                      disabled={soldOut}
+                      onClick={() => {
+                        if (!user) {
+                          openAuth("login");
+                          return;
+                        }
+                        setCheckoutError("");
+                        setPayMethod(balance >= item.coinPrice ? "koin" : "transfer");
+                        setCheckoutItem(item);
+                      }}
+                      aria-label={soldOut ? `${item.name} habis` : `Beli ${item.name}`}
+                    >
+                      {soldOut ? "Habis" : "Beli"}
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ----- pesanan saya ----- */}
+      {user && (pendingOrders.length > 0 || pastOrders.length > 0) && (
+        <section aria-label="Pesanan merchandise saya" style={{ marginTop: 34 }}>
+          <h2 style={{ fontSize: 22, margin: "0 0 6px" }}>Pesanan Merchandise Saya</h2>
+          {pendingOrders.map((o) => (
+            <div
+              key={o.id}
+              style={{
+                display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginTop: 12,
+                background: "#fffaf0", border: "1px solid #f3d29a", borderRadius: 12,
+                padding: "12px 14px",
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 200, fontSize: 14 }}>
+                <b>{o.itemName}</b> — <b>{rupiah(o.amount)}</b>{" "}
+                <span className="sub">
+                  (transfer manual, {fmtDateTime(o.createdAt)}) menunggu pembayaran
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn primary small"
+                disabled={confirmMerch.isPending}
+                onClick={() => confirmMerch.mutate(o.id)}
+                aria-label={`Konfirmasi pembayaran ${o.itemName}`}
+              >
+                Saya Sudah Membayar
+              </button>
+            </div>
+          ))}
+          {pastOrders.map((o) => (
+            <div key={o.id} className="lesson-row">
+              <span className="pill">LUNAS</span>
+              <span style={{ flex: 1, minWidth: 160 }}>
+                <b>{o.itemName}</b> — {rupiah(o.amount)}
+                {o.paymentMethod === "koin" &&
+                  ` (${o.coinAmount.toLocaleString("id-ID")} koin)`}
+                <br />
+                <small className="sub">{fmtDateTime(o.createdAt)}</small>
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* ----- checkout merchandise ----- */}
+      {checkoutItem && (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-label={`Checkout ${checkoutItem.name}`}>
+          <div className="modal-box">
+            <div className="modal-head">
+              <h2>Checkout {checkoutItem.name}</h2>
+              <button
+                type="button"
+                className="close-btn"
+                aria-label="Tutup checkout"
+                onClick={() => setCheckoutItem(null)}
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <p className="sub" style={{ marginTop: 0 }}>
+              {checkoutItem.description} Stok tersisa {checkoutItem.stock}. Saldo koin kamu:{" "}
+              <b style={{ color: "var(--text)" }}>{balance.toLocaleString("id-ID")} koin</b>.
+            </p>
+            <div className="tabs" role="tablist" aria-label="Metode pembayaran">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={payMethod === "koin"}
+                className={payMethod === "koin" ? "active" : ""}
+                onClick={() => { setPayMethod("koin"); setCheckoutError(""); }}
+              >
+                Bayar dengan Koin
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={payMethod === "transfer"}
+                className={payMethod === "transfer" ? "active" : ""}
+                onClick={() => { setPayMethod("transfer"); setCheckoutError(""); }}
+              >
+                Transfer Bank
+              </button>
+            </div>
+            {payMethod === "koin" ? (
+              <p className="sub" style={{ fontSize: 14.5, lineHeight: 1.6 }}>
+                Harga: <b style={{ color: "var(--text)" }}>
+                  {checkoutItem.coinPrice.toLocaleString("id-ID")} koin
+                </b>{" "}
+                (kurs 1 koin = Rp100). Saldo koinmu langsung terpotong saat checkout.
+                {balance < checkoutItem.coinPrice && (
+                  <>
+                    {" "}Saldo kamu belum cukup — klaim koin per jam atau top up koin di
+                    Store dulu, ya.
+                  </>
+                )}
+              </p>
+            ) : (
+              <p className="sub" style={{ fontSize: 14.5, lineHeight: 1.6 }}>
+                Harga: <b style={{ color: "var(--text)" }}>{rupiah(checkoutItem.price)}</b>.
+                Setelah checkout, transfer manual ke KEI lalu tekan &ldquo;Saya Sudah
+                Membayar&rdquo; pada pesananmu di halaman Store ini.
+              </p>
+            )}
+            {checkoutError && <div className="form-error" role="alert">{checkoutError}</div>}
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={buy.isPending}
+                onClick={() =>
+                  buy.mutate({ merchId: checkoutItem.id, paymentMethod: payMethod })
+                }
+                aria-label={
+                  payMethod === "koin"
+                    ? `Bayar ${checkoutItem.name} dengan ${checkoutItem.coinPrice} koin`
+                    : `Checkout ${checkoutItem.name} dengan transfer bank`
+                }
+              >
+                {buy.isPending
+                  ? "Memproses…"
+                  : payMethod === "koin"
+                    ? `Bayar ${checkoutItem.coinPrice.toLocaleString("id-ID")} Koin`
+                    : `Checkout ${rupiah(checkoutItem.price)}`}
+              </button>
+              <button type="button" className="btn outline" onClick={() => setCheckoutItem(null)}>
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+// ---------- voucher & referral (satu tab, satu layar) ----------
+
+function VoucherReferralPage({ token, showToast }: { token: string; showToast: (m: string) => void }) {
   const queryClient = useQueryClient();
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
-  const data = useQuery({ queryKey: ["vouchers", token], queryFn: () => api.vouchers({ token }) });
+  const voucherData = useQuery({ queryKey: ["vouchers", token], queryFn: () => api.vouchers({ token }) });
+  const referralData = useQuery({ queryKey: ["referral", token], queryFn: () => api.referral({ token }) });
   const claim = useMutation({
     mutationFn: (c: string) => api.claimVoucher({ token, code: c }),
     onSuccess: (res) => {
@@ -2739,140 +3594,219 @@ function VoucherPage({ token, showToast }: { token: string; showToast: (m: strin
     },
     onError: (e) => setError(errText(e)),
   });
-  const claimedCount = (data.data?.items ?? []).filter((v) => v.claimed && !v.used).length;
+  const claimedCount = (voucherData.data?.items ?? []).filter((v) => v.claimed && !v.used).length;
+  const referralCode = referralData.data?.code ?? "";
+  const referred = referralData.data?.referred ?? [];
+  const points = referralData.data?.points ?? voucherData.data?.points ?? 0;
+  const coinBalance = referralData.data?.coinBalance ?? 0;
 
-  return (
-    <main className="page">
-      <div className="eyebrow">Voucher &amp; Reward</div>
-      <h1 className="title">Dapatkan benefit lebih banyak.</h1>
-      <p className="sub">Klaim kode voucher, redeem promo, dan kumpulkan points untuk pembelian berikutnya.</p>
-      {data.isPending ? (
-        <p className="sub" style={{ marginTop: 20 }}>Memuat voucher…</p>
-      ) : (
-        <div className="grid">
-          {(data.data?.items ?? []).map((v) => (
-            <article key={v.id} className="voucher">
-              <span className="pill" style={{ background: "#fff", color: "var(--accent-dark)" }}>
-                {v.used ? "SUDAH DIPAKAI" : v.claimed ? "ADA DI AKUNMU" : "TERSEDIA"}
-              </span>
-              <h2 style={{ margin: "12px 0 4px", fontSize: 24 }}>{v.title}</h2>
-              <p style={{ color: "#c3d6ca", margin: 0 }}>{v.description} Diskon {v.percent}%.</p>
-              <code>{v.code}</code>
-              {v.used ? (
-                <span className="pill gray">Sudah dipakai saat checkout</span>
-              ) : v.claimed ? (
-                <p style={{ color: "#c3d6ca", fontSize: 13.5, margin: 0 }}>
-                  Masukkan kode ini saat checkout kursus untuk memakai diskonnya.
-                </p>
-              ) : (
-                <button type="button" className="btn lime" disabled={claim.isPending}
-                  onClick={() => claim.mutate(v.code)} aria-label={`Klaim voucher ${v.code}`}>
-                  Klaim Voucher
-                </button>
-              )}
-            </article>
-          ))}
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}><Sparkles size={18} style={{ verticalAlign: -3 }} /> Punya kode voucher?</h3>
-            <p className="sub" style={{ fontSize: 14 }}>
-              Masukkan kode yang kamu dapat dari KEI, mentor, event atau partner.
-            </p>
-            <label className="flabel" htmlFor="voucher-code">Kode voucher</label>
-            <input id="voucher-code" className="field" value={code} {...FIELDS.claimVoucher.code}
-              onChange={(e) => setCode(e.target.value)} placeholder="Contoh: KEI-WELCOME20" />
-            {error && <div className="form-error" role="alert">{error}</div>}
-            <button type="button" className="btn primary" disabled={claim.isPending}
-              onClick={() => {
-                if (!code.trim()) { setError("Masukkan kode voucher."); return; }
-                claim.mutate(code.trim());
-              }}>
-              Klaim Voucher
-            </button>
-          </div>
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}><Award size={18} style={{ verticalAlign: -3 }} /> Reward-ku</h3>
-            <p className="sub" style={{ fontSize: 14.5, lineHeight: 1.8 }}>
-              Points: <b>{(data.data?.points ?? 0).toLocaleString("id-ID")}</b><br />
-              Voucher aktif di akun: <b>{claimedCount}</b>
-            </p>
-            <p className="sub" style={{ fontSize: 13 }}>
-              Points bertambah saat menyelesaikan materi, lulus assessment, dan mengajak teman
-              lewat referral.
-            </p>
-          </div>
-        </div>
-      )}
-    </main>
-  );
-}
-
-// ---------- referral ----------
-
-function ReferralPage({ token, showToast }: { token: string; showToast: (m: string) => void }) {
-  const data = useQuery({ queryKey: ["referral", token], queryFn: () => api.referral({ token }) });
-  const code = data.data?.code ?? "";
-  const referred = data.data?.referred ?? [];
-
-  const copy = async () => {
+  const copyReferral = async () => {
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText(referralCode);
       showToast("Kode referral disalin. Bagikan ke temanmu!");
     } catch {
-      showToast(`Kode referral kamu: ${code}`);
+      showToast(`Kode referral kamu: ${referralCode}`);
     }
   };
 
   return (
-    <main className="page">
-      <div className="eyebrow">Referral Program</div>
-      <h1 className="title">Ajak teman, tumbuh bersama.</h1>
-      <p className="sub">
-        Bagikan kode referralmu. Teman memasukkan kode itu saat mendaftar, dan kamu mendapat
-        250 points untuk setiap teman yang bergabung.
-      </p>
-      {data.isPending ? (
-        <p className="sub" style={{ marginTop: 20 }}>Memuat data referral…</p>
-      ) : (
-        <div className="grid">
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}>Kode Referral Kamu</h3>
-            <div className="refbox">
-              <div className="refcode">{code}</div>
-              <p className="sub" style={{ fontSize: 13.5 }}>
-                Referral berhasil: <b>{referred.length} orang</b>
-              </p>
-              <button type="button" className="btn primary" onClick={() => void copy()}>
-                Salin Kode Referral
-              </button>
-            </div>
-          </div>
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}><Gift size={18} style={{ verticalAlign: -3 }} /> Benefit</h3>
-            <p className="sub" style={{ fontSize: 14.5, lineHeight: 1.65 }}>
-              Temanmu bergabung ke komunitas KEI dan bisa langsung belajar. Kamu mendapatkan
-              250 points setiap ada teman yang mendaftar dengan kodemu.
-            </p>
-            <p className="sub" style={{ fontSize: 14.5 }}>
-              Points kamu sekarang: <b>{(data.data?.points ?? 0).toLocaleString("id-ID")}</b>
-            </p>
-          </div>
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}>Teman yang bergabung</h3>
-            {referred.length === 0 ? (
-              <p className="sub" style={{ fontSize: 14 }}>
-                Belum ada. Bagikan kodemu, lalu nama teman yang mendaftar akan muncul di sini.
-              </p>
-            ) : (
-              referred.map((r) => (
-                <div key={`${r.name}-${r.joinedAt}`} className="meta" style={{ padding: "8px 0", borderBottom: "1px solid #edf2ee" }}>
-                  <div className="avatar" aria-hidden>{initials(r.name)}</div>
-                  <div><b>{r.name}</b><br /><small>Bergabung {fmtDate(r.joinedAt)}</small></div>
-                </div>
-              ))
-            )}
-          </div>
+    <main className="page vr-page">
+      <div className="vr-head">
+        <div>
+          <div className="eyebrow">Voucher &amp; Referral</div>
+          <h1 className="vr-title">Voucher &amp; kode referralmu.</h1>
         </div>
-      )}
+        <p className="sub vr-sub">
+          <b style={{ color: "var(--text)" }}>Voucher</b> = kode diskon saat checkout kursus.{" "}
+          <b style={{ color: "var(--text)" }}>Kode referral</b> = kodemu sendiri untuk
+          dibagikan ke teman.
+        </p>
+      </div>
+
+      <div className="vr-layout">
+        {/* ----- referral: kode milik pengguna, ditandai besar ----- */}
+        <section aria-label="Kode referral kamu" className="vr-col">
+          {referralData.isPending ? (
+            <p className="sub">Memuat data referral…</p>
+          ) : (
+            <>
+              <div className="referral-hero vr-hero">
+                <div className="referral-hero-label vr-hero-label">
+                  <Gift size={18} aria-hidden /> KODE REFERRAL KAMU
+                </div>
+                <div className="vr-code-row">
+                  <div className="referral-hero-code vr-hero-code">{referralCode}</div>
+                  <button type="button" className="btn lime vr-copy" onClick={() => void copyReferral()}>
+                    Salin Kode Referral
+                  </button>
+                </div>
+                <p className="referral-hero-text vr-hero-text">
+                  Bagikan kode ini. Setiap teman yang mendaftar pakai kodemu, kamu mendapat
+                  100 koin.
+                </p>
+                <p className="referral-hero-note vr-hero-note">
+                  Temanmu memasukkan kode ini di kolom &ldquo;Kode referral teman&rdquo; saat
+                  mendaftar, langsung dapat 50 koin, lalu punya kode referralnya sendiri.
+                </p>
+                <div className="referral-hero-stats vr-hero-stats">
+                  <div>
+                    <span className="referral-stat-num vr-stat-num">{referred.length} orang</span>
+                    <span className="referral-stat-label vr-stat-label">sudah bergabung</span>
+                  </div>
+                  <div>
+                    <span className="referral-stat-num vr-stat-num">
+                      {coinBalance.toLocaleString("id-ID")} koin
+                    </span>
+                    <span className="referral-stat-label vr-stat-label">saldo koinmu</span>
+                  </div>
+                  <div>
+                    <span className="referral-stat-num vr-stat-num">+100 koin</span>
+                    <span className="referral-stat-label vr-stat-label">
+                      per teman daftar (temanmu 50)
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div className="vr-mini-row">
+                <div className="card vr-mini vr-benefit">
+                  <h3>
+                    <Gift size={16} style={{ verticalAlign: -3 }} /> Benefit referral
+                  </h3>
+                  <p className="sub">
+                    Temanmu bisa langsung belajar di komunitas KEI. Kamu dapat 100 koin per
+                    teman yang daftar pakai kodemu; temanmu dapat 50 koin.
+                  </p>
+                  <p className="sub">
+                    Koin <b>{coinBalance.toLocaleString("id-ID")}</b> · Points{" "}
+                    <b>{points.toLocaleString("id-ID")}</b>
+                  </p>
+                </div>
+                <div className="card vr-mini">
+                  <h3>Teman yang bergabung</h3>
+                  {referred.length === 0 ? (
+                    <p className="sub">
+                      Belum ada. Nama teman yang daftar pakai kodemu muncul di sini.
+                    </p>
+                  ) : (
+                    <div className="vr-friends-list">
+                      {referred.map((r) => (
+                        <div key={`${r.name}-${r.joinedAt}`} className="meta vr-friend">
+                          <div className="avatar" aria-hidden>{initials(r.name)}</div>
+                          <div>
+                            <b>{r.name}</b>
+                            <br />
+                            <small>Bergabung {fmtDate(r.joinedAt)}</small>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* ----- voucher ----- */}
+        <section aria-label="Voucher dan reward" className="vr-col">
+          <div className="vr-voucher-head">
+            <h2>Voucher &amp; Reward</h2>
+            <p className="sub">
+              Klaim voucher, redeem promo, dan kumpulkan points.
+            </p>
+          </div>
+          {voucherData.isPending ? (
+            <p className="sub">Memuat voucher…</p>
+          ) : (
+            <>
+              <div className="vr-voucher-list">
+                {(voucherData.data?.items ?? []).map((v) => (
+                  <article key={v.id} className="voucher vr-voucher">
+                    <span className="pill" style={{ background: "#fff", color: "var(--accent-dark)" }}>
+                      {v.used ? "SUDAH DIPAKAI" : v.claimed ? "ADA DI AKUNMU" : "TERSEDIA"}
+                    </span>
+                    <h2>{v.title}</h2>
+                    <p className="vr-voucher-desc">
+                      {v.description} Diskon {v.percent}%.
+                    </p>
+                    <div className="vr-voucher-row">
+                      <code>{v.code}</code>
+                      {v.used ? (
+                        <span className="pill gray">Sudah dipakai saat checkout</span>
+                      ) : v.claimed ? (
+                        <p className="vr-voucher-hint">
+                          Masukkan kode ini saat checkout kursus untuk memakai diskonnya.
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn lime small"
+                          disabled={claim.isPending}
+                          onClick={() => claim.mutate(v.code)}
+                          aria-label={`Klaim voucher ${v.code}`}
+                        >
+                          Klaim Voucher
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className="vr-mini-row">
+                <div className="card vr-mini">
+                  <h3>
+                    <Sparkles size={16} style={{ verticalAlign: -3 }} /> Punya kode voucher?
+                  </h3>
+                  <p className="sub">
+                    Kode dari KEI, mentor, event, atau partner.
+                  </p>
+                  <label className="flabel" htmlFor="voucher-code">Kode voucher</label>
+                  <div className="vr-redeem-row">
+                    <input
+                      id="voucher-code"
+                      aria-label="Kode voucher"
+                      className="field"
+                      value={code}
+                      {...FIELDS.claimVoucher.code}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder="Contoh: KEI-WELCOME20"
+                    />
+                    <button
+                      type="button"
+                      className="btn primary small"
+                      disabled={claim.isPending}
+                      onClick={() => {
+                        if (!code.trim()) {
+                          setError("Masukkan kode voucher.");
+                          return;
+                        }
+                        claim.mutate(code.trim());
+                      }}
+                    >
+                      Klaim
+                    </button>
+                  </div>
+                  {error && <div className="form-error" role="alert">{error}</div>}
+                </div>
+                <div className="card vr-mini">
+                  <h3>
+                    <Award size={16} style={{ verticalAlign: -3 }} /> Reward-ku
+                  </h3>
+                  <p className="sub vr-reward-lines">
+                    Points: <b>{(voucherData.data?.points ?? 0).toLocaleString("id-ID")}</b>
+                    <br />
+                    Voucher aktif di akun: <b>{claimedCount}</b>
+                  </p>
+                  <p className="sub">
+                    Points dari menyelesaikan materi &amp; lulus assessment. Koin dari bonus
+                    referral, klaim per jam, dan top up.
+                  </p>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
     </main>
   );
 }
@@ -3114,7 +4048,7 @@ function FeedbackPage({
     onError: (e) => setError(errText(e)),
   });
   const setStatus = useMutation({
-    mutationFn: (v: { feedbackId: number; status: "Baru" | "Ditinjau" | "Selesai" }) =>
+    mutationFn: (v: { feedbackId: number; status: "Baru" | "Ditinjau" | "Dibalas" | "Selesai" }) =>
       api.setFeedbackStatus({ token, ...v }),
     onSuccess: () => void queryClient.invalidateQueries(),
     onError: (e) => showToast(errText(e)),
@@ -3171,7 +4105,7 @@ function FeedbackPage({
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <span className="pill">{f.courseTitle ?? "Umum (tanpa course)"}</span>
                   <span className="pill gray">{f.category}</span>
-                  <span className={`pill${f.status === "Selesai" ? "" : " amber"}`}>{f.status.toUpperCase()}</span>
+                  <span className={`pill${f.status === "Selesai" || f.status === "Dibalas" ? "" : " amber"}`}>{f.status.toUpperCase()}</span>
                   <small className="sub">
                     {list.data?.isAdmin ? `${f.authorName} • ` : ""}{fmtDateTime(f.createdAt)}
                   </small>
@@ -3179,7 +4113,7 @@ function FeedbackPage({
                 <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, marginBottom: 0 }}>{f.body}</p>
                 {list.data?.isAdmin && (
                   <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                    {(["Baru", "Ditinjau", "Selesai"] as const).map((s) => (
+                    {(["Baru", "Ditinjau", "Dibalas", "Selesai"] as const).map((s) => (
                       <button key={s} type="button"
                         className={`btn small ${f.status === s ? "primary" : "outline"}`}
                         onClick={() => setStatus.mutate({ feedbackId: f.id, status: s })}
@@ -3306,7 +4240,7 @@ function MentorPage({
               <div className="meta">
                 <div className="avatar" aria-hidden>{initials(m.name)}</div>
                 <div>
-                  <b>{m.name}</b> <span className="pill">{roleLabel(m.role)}</span>
+                  <b>{m.name}</b>{m.verified ? <> <VerifiedBadge /></> : null} <span className="pill">{roleLabel(m.role)}</span>
                   {m.isExample && <span className="pill amber" style={{ marginLeft: 6 }}>MENTOR CONTOH</span>}
                   <br />
                   <small>{[m.headline, m.city].filter(Boolean).join(" • ") || "Mentor KEI"}</small>
@@ -3621,7 +4555,7 @@ function StrategyPage({ token, showToast }: { token: string; showToast: (m: stri
           <tbody>
             {d.users.map((u) => (
               <tr key={u.id}>
-                <td><b>{u.name}</b></td>
+                <td><b>{u.name}</b>{u.verified ? <> <VerifiedBadge size={15} /></> : null}</td>
                 <td>{u.email}</td>
                 <td>{u.points.toLocaleString("id-ID")}</td>
                 <td>{fmtDate(u.createdAt)}</td>

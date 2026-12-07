@@ -1,9 +1,11 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Coins, Gift, GraduationCap, Heart,
-  Pencil, Plus, Search, Trash2, Trophy, Users, X,
+  BadgeCheck, BarChart3, Building2, Cake, CalendarDays, Check, ChevronLeft, ChevronRight, Coins,
+  Gift, GraduationCap, Heart, Pencil, Plus, Search, Send, ShoppingBag, Trash2, Trophy,
+  Users, X,
 } from "lucide-react";
+import { fileToBase64 } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -13,12 +15,16 @@ const FIELDS = actionFields<typeof Actions>();
 type Dashboard = ApiResponse<typeof api, "adminDashboard">;
 type Order = Dashboard["orders"][number];
 type ReferralCode = Dashboard["referralCodes"][number];
-type Tab = "sales" | "members" | "completion" | "feedback" | "calendar" | "referral" | "mentor" | "coins";
+type Tab = "sales" | "members" | "birthday" | "completion" | "feedback" | "calendar" | "referral" | "mentor" | "coins" | "showcase" | "merch";
 type Period = "daily" | "weekly" | "monthly";
 
 const rupiah = (n: number) => "Rp" + n.toLocaleString("id-ID");
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+const fmtBirthDate = (isoDate: string) =>
+  new Date(`${isoDate}T00:00:00`).toLocaleDateString("id-ID", {
+    day: "numeric", month: "long", year: "numeric",
+  });
 const fmtDateTime = (iso: string) =>
   new Date(iso).toLocaleString("id-ID", {
     day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
@@ -127,12 +133,13 @@ function buildBuckets(orders: Order[], period: Period): { buckets: Bucket[]; inR
 }
 
 export function AdminDashboardPage({
-  token, showToast,
+  token, showToast, initialTab,
 }: {
   token: string;
   showToast: (m: string) => void;
+  initialTab?: Tab;
 }) {
-  const [tab, setTab] = useState<Tab>("sales");
+  const [tab, setTab] = useState<Tab>(initialTab ?? "sales");
   const data = useQuery({
     queryKey: ["admin-dashboard", token],
     queryFn: () => api.adminDashboard({ token }),
@@ -142,12 +149,22 @@ export function AdminDashboardPage({
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
     { id: "sales", label: "Rekap Penjualan", icon: <BarChart3 size={16} /> },
     { id: "members", label: "Rekap Anggota", icon: <Users size={16} /> },
+    {
+      id: "birthday",
+      label:
+        (d?.birthdays.today.length ?? 0) > 0
+          ? `Ulang Tahun (${d?.birthdays.today.length} hari ini)`
+          : "Ulang Tahun",
+      icon: <Cake size={16} />,
+    },
     { id: "completion", label: "Penyelesaian Course", icon: <Trophy size={16} /> },
     { id: "feedback", label: "Feedback Peserta", icon: <Heart size={16} /> },
     { id: "calendar", label: "Kalender Plan", icon: <CalendarDays size={16} /> },
     { id: "referral", label: "Kode Referral", icon: <Gift size={16} /> },
     { id: "mentor", label: "Mentor", icon: <GraduationCap size={16} /> },
     { id: "coins", label: "Paket Koin", icon: <Coins size={16} /> },
+    { id: "showcase", label: "Partner & Testimoni", icon: <Building2 size={16} /> },
+    { id: "merch", label: "Merchandise", icon: <ShoppingBag size={16} /> },
   ];
 
   return (
@@ -155,9 +172,27 @@ export function AdminDashboardPage({
       <div className="eyebrow">Khusus Admin</div>
       <h1 className="title">Dashboard Admin</h1>
       <p className="sub">
-        Rekap penjualan, anggota, penyelesaian course, feedback peserta, kalender plan,
-        kode referral, mentor, dan paket top up koin KEI.
+        Rekap penjualan, anggota, ulang tahun member, penyelesaian course, feedback
+        peserta, kalender plan, kode referral, mentor, paket top up koin, logo partner,
+        testimoni Beranda, dan stok merchandise Store.
       </p>
+      {d && d.birthdays.today.length > 0 && tab !== "birthday" && (
+        <section className="card birthday-banner" aria-label="Pengingat ulang tahun member hari ini">
+          <span className="birthday-banner-icon" aria-hidden><Cake size={24} /></span>
+          <span style={{ flex: 1, minWidth: 220 }}>
+            <b style={{ display: "block", fontSize: 17 }}>
+              Hari ini ada {d.birthdays.today.length} member yang berulang tahun
+            </b>
+            <span className="sub" style={{ fontSize: 14 }}>
+              {d.birthdays.today.map((b) => b.name).join(", ")}. Ucapan otomatis dari
+              KEI Team terkirim ke halaman Pesan mereka.
+            </span>
+          </span>
+          <button type="button" className="btn primary" onClick={() => setTab("birthday")}>
+            Lihat Daftar Ulang Tahun
+          </button>
+        </section>
+      )}
       <div className="admin-tabs" role="tablist" aria-label="Menu dashboard admin">
         {tabs.map((t) => (
           <button
@@ -182,7 +217,12 @@ export function AdminDashboardPage({
       ) : (
         <>
           {tab === "sales" && <SalesTab orders={d.orders} />}
-          {tab === "members" && <MembersTab members={d.members} />}
+          {tab === "members" && (
+            <MembersTab members={d.members} token={token} showToast={showToast} />
+          )}
+          {tab === "birthday" && (
+            <BirthdayTab birthdays={d.birthdays} token={token} showToast={showToast} />
+          )}
           {tab === "completion" && <CompletionTab completion={d.completion} />}
           {tab === "feedback" && (
             <FeedbackTab feedback={d.feedback} token={token} showToast={showToast} />
@@ -199,6 +239,8 @@ export function AdminDashboardPage({
             <MentorTab mentors={d.mentors} requests={d.mentorRequests} token={token} showToast={showToast} />
           )}
           {tab === "coins" && <CoinsTab token={token} showToast={showToast} />}
+          {tab === "showcase" && <ShowcaseTab token={token} showToast={showToast} />}
+          {tab === "merch" && <MerchandiseTab token={token} showToast={showToast} />}
           {tab === "referral" && (
             <ReferralTab codes={d.referralCodes} members={d.members} token={token} showToast={showToast} />
           )}
@@ -286,13 +328,13 @@ function SalesTab({ orders }: { orders: Order[] }) {
         </table>
       </div>
 
-      <h2 className="admin-h2">Rincian per Course</h2>
+      <h2 className="admin-h2">Rincian per Course &amp; Merchandise</h2>
       {perCourse.length === 0 ? (
         <div className="card empty"><b>Belum ada penjualan</b>Belum ada order pada periode ini.</div>
       ) : (
         <div className="table-wrap">
           <table className="plain">
-            <thead><tr><th>Course</th><th>Order</th><th>Lunas</th><th>Pendapatan</th></tr></thead>
+            <thead><tr><th>Course / Merchandise</th><th>Order</th><th>Lunas</th><th>Pendapatan</th></tr></thead>
             <tbody>
               {perCourse.map((c) => (
                 <tr key={c.title}>
@@ -311,14 +353,21 @@ function SalesTab({ orders }: { orders: Order[] }) {
         <div className="table-wrap">
           <table className="plain">
             <thead>
-              <tr><th>Tanggal</th><th>Pembeli</th><th>Course</th><th>Nominal</th><th>Status</th></tr>
+              <tr><th>Tanggal</th><th>Pembeli</th><th>Course / Merchandise</th><th>Nominal</th><th>Status</th></tr>
             </thead>
             <tbody>
               {orders.slice(0, 30).map((o) => (
-                <tr key={o.id}>
+                <tr key={`${o.itemKind}-${o.id}`}>
                   <td>{fmtDateTime(o.paidAt ?? o.createdAt)}</td>
                   <td>{o.buyerName}<br /><small className="sub">{o.buyerEmail}</small></td>
-                  <td>{o.courseTitle}{o.voucherCode ? <><br /><small className="sub">Voucher {o.voucherCode}</small></> : null}</td>
+                  <td>
+                    {o.courseTitle}
+                    <br />
+                    <small className="sub">
+                      {o.itemKind === "merchandise" ? "Merchandise" : "Course"} • {o.paymentLabel}
+                    </small>
+                    {o.voucherCode ? <><br /><small className="sub">Voucher {o.voucherCode}</small></> : null}
+                  </td>
                   <td><b>{rupiah(o.amount)}</b>{o.discount > 0 ? <><br /><small className="sub">Diskon {rupiah(o.discount)}</small></> : null}</td>
                   <td><span className={`pill${o.status === "lunas" ? "" : " amber"}`}>{o.status === "lunas" ? "LUNAS" : "MENUNGGU PEMBAYARAN"}</span></td>
                 </tr>
@@ -333,14 +382,34 @@ function SalesTab({ orders }: { orders: Order[] }) {
 
 // ---------- 2. Rekap Anggota ----------
 
-function MembersTab({ members }: { members: Dashboard["members"] }) {
+function MembersTab({
+  members, token, showToast,
+}: {
+  members: Dashboard["members"];
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
+  const setVerified = useMutation({
+    mutationFn: (v: { userId: number; verified: boolean }) =>
+      api.setUserVerified({ token, ...v }),
+    onSuccess: (_res, v) => {
+      void queryClient.invalidateQueries();
+      showToast(
+        v.verified
+          ? "Centang verifikasi biru diberikan."
+          : "Centang verifikasi biru dicabut.",
+      );
+    },
+    onError: (e) => showToast(errText(e)),
+  });
   const [role, setRole] = useState("semua");
   const filtered = members.filter((m) => {
     if (role !== "semua" && m.role !== role) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
-    return [m.name, m.email, m.city, m.headline, m.referralCode, m.referredCode]
+    return [m.name, m.email, m.city, m.headline, m.birthDate ?? "", m.referralCode, m.referredCode]
       .join(" ").toLowerCase().includes(q);
   });
   const counts = {
@@ -392,29 +461,325 @@ function MembersTab({ members }: { members: Dashboard["members"] }) {
             <thead>
               <tr>
                 <th>Nama</th><th>Email</th><th>Role</th><th>Tanggal Daftar</th>
+                <th>Tanggal Lahir</th>
                 <th>Kota / Headline</th><th>Kode Referral</th><th>Bergabung via</th>
-                <th>Points</th><th>Course Diikuti</th><th>Belanja Lunas</th>
+                <th>Points</th><th>Course Diikuti</th><th>Belanja Lunas</th><th>Verifikasi</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((m) => (
                 <tr key={m.id}>
-                  <td><b>{m.name}</b></td>
+                  <td>
+                    <b>{m.name}</b>
+                    {m.verified && (
+                      <>
+                        {" "}
+                        <BadgeCheck
+                          size={16}
+                          color="#ffffff"
+                          fill="#1d9bf0"
+                          strokeWidth={2.2}
+                          style={{ verticalAlign: -3 }}
+                          aria-label="Akun terverifikasi"
+                          role="img"
+                        />
+                      </>
+                    )}
+                  </td>
                   <td>{m.email}</td>
                   <td><span className="pill">{roleLabel(m.role).toUpperCase()}</span></td>
                   <td>{fmtDate(m.createdAt)}</td>
+                  <td>
+                    {m.birthDate ? (
+                      fmtBirthDate(m.birthDate)
+                    ) : (
+                      <span className="pill gray">Belum diisi</span>
+                    )}
+                  </td>
                   <td>{[m.city, m.headline].filter(Boolean).join(" • ") || "—"}</td>
                   <td><code>{m.referralCode}</code></td>
                   <td>{m.referredCode ? <><code>{m.referredCode}</code>{m.referredByName ? <><br /><small className="sub">dari {m.referredByName}</small></> : null}</> : "—"}</td>
                   <td>{m.points.toLocaleString("id-ID")}</td>
                   <td>{m.enrolledCount}</td>
                   <td>{m.paidOrderCount} order<br /><b>{rupiah(m.totalSpent)}</b></td>
+                  <td>
+                    <button
+                      type="button"
+                      className={`btn small ${m.verified ? "outline" : "soft"}`}
+                      disabled={setVerified.isPending}
+                      onClick={() =>
+                        setVerified.mutate({ userId: m.id, verified: !m.verified })
+                      }
+                      aria-label={
+                        m.verified
+                          ? `Cabut centang verifikasi ${m.name}`
+                          : `Berikan centang verifikasi biru kepada ${m.name}`
+                      }
+                    >
+                      <BadgeCheck size={15} />
+                      {m.verified ? "Cabut Verifikasi" : "Verifikasi"}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+    </section>
+  );
+}
+
+// ---------- Ulang Tahun Member ----------
+
+type Birthdays = Dashboard["birthdays"];
+type BirthdayEntry = Birthdays["today"][number];
+
+function BirthdayTable({
+  title, entries, emptyText,
+}: {
+  title: string;
+  entries: BirthdayEntry[];
+  emptyText: string;
+}) {
+  return (
+    <>
+      <h2 className="admin-h2">{title}</h2>
+      {entries.length === 0 ? (
+        <div className="card empty" style={{ padding: "22px 18px" }}>
+          <b>{emptyText}</b>
+          Hanya member yang sudah mengisi tanggal lahir di profilnya yang masuk daftar ini.
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr>
+                <th>Nama</th><th>Tanggal Lahir</th><th>Tanggal Ulang Tahun</th>
+                <th>Umur yang Diraih</th><th>Status Ucapan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((b) => (
+                <tr key={`${b.id}-${b.occurrenceDate}`} className={b.isToday ? "birthday-today-row" : undefined}>
+                  <td>
+                    <b>{b.name}</b>
+                    {b.verified && (
+                      <>
+                        {" "}
+                        <BadgeCheck
+                          size={16}
+                          color="#ffffff"
+                          fill="#1d9bf0"
+                          strokeWidth={2.2}
+                          style={{ verticalAlign: -3 }}
+                          aria-label="Akun terverifikasi"
+                          role="img"
+                        />
+                      </>
+                    )}
+                    {b.isToday && (
+                      <>
+                        {" "}
+                        <span className="pill amber">HARI INI</span>
+                      </>
+                    )}
+                    <br />
+                    <small className="sub">{b.email} • {roleLabel(b.role)}</small>
+                  </td>
+                  <td>{fmtBirthDate(b.birthDate)}</td>
+                  <td>{fmtBirthDate(b.occurrenceDate)}</td>
+                  <td><b>{b.turningAge} tahun</b></td>
+                  <td>
+                    {b.greetingSent ? (
+                      <span className="pill">Terkirim</span>
+                    ) : b.isToday ? (
+                      <span className="pill amber">Belum terkirim</span>
+                    ) : (
+                      <span className="pill gray">Terjadwal</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+function BirthdayTab({
+  birthdays, token, showToast,
+}: {
+  birthdays: Birthdays;
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [template, setTemplate] = useState(birthdays.template);
+  const [templateError, setTemplateError] = useState("");
+
+  const sendNow = useMutation({
+    mutationFn: () => api.sendBirthdayGreetings({}),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries();
+      showToast(
+        res.sent > 0
+          ? `Ucapan ulang tahun terkirim ke ${res.sent} member.`
+          : res.totalToday > 0
+            ? "Ucapan ulang tahun hari ini sudah terkirim semua."
+            : "Tidak ada member yang berulang tahun hari ini.",
+      );
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const saveTemplate = useMutation({
+    mutationFn: () => api.saveBirthdayTemplate({ token, template }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+      showToast("Template ucapan ulang tahun tersimpan. Ucapan berikutnya memakai template ini.");
+    },
+    onError: (e) => setTemplateError(errText(e)),
+  });
+
+  return (
+    <section>
+      <div className="grid4">
+        <div className="card birthday-today-card">
+          <div className="stat-num">{birthdays.today.length}</div>
+          <small className="sub">Berulang tahun hari ini</small>
+        </div>
+        <div className="card">
+          <div className="stat-num">{birthdays.week.length}</div>
+          <small className="sub">Berulang tahun minggu ini (Senin–Minggu)</small>
+        </div>
+        <div className="card">
+          <div className="stat-num">{birthdays.month.length}</div>
+          <small className="sub">Berulang tahun bulan ini</small>
+        </div>
+        <div className="card">
+          <div className="stat-num">{birthdays.withBirthDateCount}</div>
+          <small className="sub">
+            Member sudah mengisi tanggal lahir
+            {birthdays.withoutBirthDateCount > 0
+              ? ` • ${birthdays.withoutBirthDateCount} belum mengisi`
+              : ""}
+          </small>
+        </div>
+      </div>
+
+      <p className="sub" style={{ fontSize: 13.5, marginTop: 16 }}>
+        Setiap pagi sistem memeriksa member yang berulang tahun hari itu dan mengirim
+        ucapan otomatis dari KEI Team ke halaman Pesan mereka, sekali per member per
+        tahun. Member yang lahir 29 Februari dirayakan 28 Februari pada tahun bukan kabisat.
+      </p>
+      <button
+        type="button"
+        className="btn primary"
+        disabled={sendNow.isPending || birthdays.today.length === 0}
+        onClick={() => sendNow.mutate()}
+        aria-label="Kirim ucapan ulang tahun hari ini sekarang"
+      >
+        <Cake size={16} />
+        {sendNow.isPending ? "Mengirim…" : "Kirim Ucapan Hari Ini Sekarang"}
+      </button>
+      {birthdays.today.length === 0 && (
+        <small className="sub" style={{ display: "block", marginTop: 8 }}>
+          Tombol aktif bila ada member yang berulang tahun hari ini.
+        </small>
+      )}
+
+      <BirthdayTable
+        title="Berulang Tahun Hari Ini"
+        entries={birthdays.today}
+        emptyText="Tidak ada member yang berulang tahun hari ini"
+      />
+      <BirthdayTable
+        title="Berulang Tahun Minggu Ini"
+        entries={birthdays.week}
+        emptyText="Tidak ada member yang berulang tahun minggu ini"
+      />
+      <BirthdayTable
+        title="Berulang Tahun Bulan Ini"
+        entries={birthdays.month}
+        emptyText="Tidak ada member yang berulang tahun bulan ini"
+      />
+
+      <h2 className="admin-h2">Daftar Pengiriman Ucapan</h2>
+      <p className="sub" style={{ fontSize: 13.5 }}>
+        Riwayat ucapan selamat ulang tahun otomatis yang sudah terkirim dari KEI Team.
+      </p>
+      {birthdays.greetings.length === 0 ? (
+        <div className="card empty" style={{ padding: "22px 18px" }}>
+          <b>Belum ada ucapan yang terkirim</b>
+          Ucapan pertama akan tercatat di sini pada hari ulang tahun member yang sudah
+          mengisi tanggal lahir.
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr>
+                <th>Penerima</th><th>Tanggal Kirim</th><th>Status</th><th>Isi Ucapan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {birthdays.greetings.map((g) => (
+                <tr key={g.id}>
+                  <td>
+                    <b>{g.recipientName}</b>
+                    <br />
+                    <small className="sub">{g.recipientEmail}</small>
+                  </td>
+                  <td>{fmtDateTime(g.sentAt)}</td>
+                  <td>
+                    <span className="pill">
+                      {g.status === "terkirim" ? "Terkirim" : g.status}
+                    </span>
+                  </td>
+                  <td style={{ whiteSpace: "pre-wrap", minWidth: 240 }}>{g.message}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2 className="admin-h2">Template Ucapan Ulang Tahun</h2>
+      <section className="card" aria-label="Template ucapan ulang tahun" style={{ maxWidth: 720 }}>
+        <p className="sub" style={{ fontSize: 13.5, marginTop: 0 }}>
+          Teks ini dikirim otomatis dari KEI Team pada hari ulang tahun member. Gunakan{" "}
+          <code>{"{nama}"}</code> untuk nama member dan <code>{"{umur}"}</code> untuk umur
+          yang diraih. Template harus memuat <code>{"{nama}"}</code>.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!template.trim()) {
+              setTemplateError("Template ucapan tidak boleh kosong.");
+              return;
+            }
+            setTemplateError("");
+            saveTemplate.mutate();
+          }}
+        >
+          <label className="flabel" htmlFor="birthday-template">Template ucapan</label>
+          <textarea
+            id="birthday-template"
+            className="field"
+            rows={7}
+            value={template}
+            {...FIELDS.saveBirthdayTemplate.template}
+            onChange={(e) => setTemplate(e.target.value)}
+          />
+          {templateError && <div className="form-error" role="alert">{templateError}</div>}
+          <button type="submit" className="btn primary" disabled={saveTemplate.isPending}>
+            {saveTemplate.isPending ? "Menyimpan…" : "Simpan Template"}
+          </button>
+        </form>
+      </section>
     </section>
   );
 }
@@ -491,10 +856,24 @@ function FeedbackTab({
   const [status, setStatusFilter] = useState("semua");
   const [query, setQuery] = useState("");
   const setStatus = useMutation({
-    mutationFn: (v: { feedbackId: number; status: "Baru" | "Ditinjau" | "Selesai" }) =>
+    mutationFn: (v: { feedbackId: number; status: "Baru" | "Ditinjau" | "Dibalas" | "Selesai" }) =>
       api.setFeedbackStatus({ token, ...v }),
     onSuccess: () => void queryClient.invalidateQueries(),
     onError: (e) => showToast(errText(e)),
+  });
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
+  const [replyError, setReplyError] = useState<Record<number, string>>({});
+  const reply = useMutation({
+    mutationFn: (v: { feedbackId: number; body: string }) =>
+      api.replyFeedback({ token, ...v }),
+    onSuccess: (res, v) => {
+      setReplyDrafts((d) => ({ ...d, [v.feedbackId]: "" }));
+      setReplyError((d) => ({ ...d, [v.feedbackId]: "" }));
+      void queryClient.invalidateQueries();
+      showToast(res.message);
+    },
+    onError: (e, v) =>
+      setReplyError((d) => ({ ...d, [v.feedbackId]: errText(e) })),
   });
   const filtered = feedback.filter((f) => {
     if (status !== "semua" && f.status !== status) return false;
@@ -509,6 +888,7 @@ function FeedbackTab({
         <div className="card"><div className="stat-num">{feedback.length}</div><small className="sub">Total feedback masuk</small></div>
         <div className="card"><div className="stat-num">{feedback.filter((f) => f.status === "Baru").length}</div><small className="sub">Baru</small></div>
         <div className="card"><div className="stat-num">{feedback.filter((f) => f.status === "Ditinjau").length}</div><small className="sub">Ditinjau</small></div>
+        <div className="card"><div className="stat-num">{feedback.filter((f) => f.status === "Dibalas").length}</div><small className="sub">Dibalas</small></div>
         <div className="card"><div className="stat-num">{feedback.filter((f) => f.status === "Selesai").length}</div><small className="sub">Selesai</small></div>
       </div>
       <div className="admin-filter">
@@ -532,6 +912,7 @@ function FeedbackTab({
           <option value="semua">Semua status</option>
           <option value="Baru">Baru</option>
           <option value="Ditinjau">Ditinjau</option>
+          <option value="Dibalas">Dibalas</option>
           <option value="Selesai">Selesai</option>
         </select>
       </div>
@@ -547,12 +928,12 @@ function FeedbackTab({
               <b>{f.authorName}</b>
               <span className="pill">{f.courseTitle ?? "Umum (tanpa course)"}</span>
               <span className="pill gray">{f.category}</span>
-              <span className={`pill${f.status === "Selesai" ? "" : " amber"}`}>{f.status.toUpperCase()}</span>
+              <span className={`pill${f.status === "Selesai" || f.status === "Dibalas" ? "" : " amber"}`}>{f.status.toUpperCase()}</span>
               <small className="sub">{f.authorEmail} • {fmtDateTime(f.createdAt)}</small>
             </div>
             <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, marginBottom: 0 }}>{f.body}</p>
             <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-              {(["Baru", "Ditinjau", "Selesai"] as const).map((s) => (
+              {(["Baru", "Ditinjau", "Dibalas", "Selesai"] as const).map((s) => (
                 <button
                   key={s}
                   type="button"
@@ -564,6 +945,48 @@ function FeedbackTab({
                   {s}
                 </button>
               ))}
+            </div>
+            <div style={{ marginTop: 14, borderTop: "1px solid #edf2ee", paddingTop: 12 }}>
+              <label className="flabel" htmlFor={`feedback-reply-${f.id}`}>
+                Balas feedback {f.authorName} (masuk ke chat pengirim)
+              </label>
+              <textarea
+                id={`feedback-reply-${f.id}`}
+                className="field"
+                style={{ height: 76, marginBottom: 8 }}
+                value={replyDrafts[f.id] ?? ""}
+                {...FIELDS.replyFeedback.body}
+                onChange={(e) =>
+                  setReplyDrafts((d) => ({ ...d, [f.id]: e.target.value }))
+                }
+                placeholder={`Tulis balasan untuk ${f.authorName}…`}
+              />
+              {replyError[f.id] && (
+                <div className="form-error" role="alert">{replyError[f.id]}</div>
+              )}
+              <button
+                type="button"
+                className="btn primary small"
+                disabled={reply.isPending}
+                onClick={() => {
+                  const body = (replyDrafts[f.id] ?? "").trim();
+                  if (!body) {
+                    setReplyError((d) => ({
+                      ...d,
+                      [f.id]: "Tulis balasan terlebih dahulu.",
+                    }));
+                    return;
+                  }
+                  reply.mutate({ feedbackId: f.id, body });
+                }}
+                aria-label={`Kirim balasan feedback ke chat ${f.authorName}`}
+              >
+                <Send size={15} /> {reply.isPending ? "Mengirim…" : "Kirim Balasan ke Chat"}
+              </button>
+              <small className="sub" style={{ display: "block", marginTop: 8 }}>
+                Balasan tampil di halaman Pesan pengirim dalam percakapan dengan admin,
+                lengkap dengan konteks feedback ini. Status feedback menjadi Dibalas.
+              </small>
             </div>
           </article>
         ))
@@ -1431,6 +1854,762 @@ function CoinsTab({ token, showToast }: { token: string; showToast: (m: string) 
                         </button>
                       )}
                     </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- 9. Partner & Testimoni Beranda ----------
+
+function ShowcaseTab({ token, showToast }: { token: string; showToast: (m: string) => void }) {
+  const queryClient = useQueryClient();
+  const [companyName, setCompanyName] = useState("");
+  const [logo, setLogo] = useState<{ dataBase64: string; mimeType: string; fileName: string } | null>(
+    null,
+  );
+  const [logoPreview, setLogoPreview] = useState("");
+  const [error, setError] = useState("");
+  const [confirmDeletePartnerId, setConfirmDeletePartnerId] = useState<number | null>(null);
+  const [confirmDeleteTestimonialId, setConfirmDeleteTestimonialId] = useState<number | null>(null);
+
+  const data = useQuery({
+    queryKey: ["admin-showcase", token],
+    queryFn: () => api.adminShowcase({ token }),
+  });
+  const partners = data.data?.partners ?? [];
+  const testimonials = data.data?.testimonials ?? [];
+
+  const refresh = () => void queryClient.invalidateQueries();
+
+  const addPartner = useMutation({
+    mutationFn: () => {
+      if (!logo) throw new Error("Pilih berkas logo perusahaan terlebih dahulu.");
+      return api.addPartnerCompany({
+        token,
+        name: companyName,
+        logo: { dataBase64: logo.dataBase64, mimeType: logo.mimeType },
+      });
+    },
+    onSuccess: () => {
+      setCompanyName("");
+      setLogo(null);
+      setLogoPreview("");
+      refresh();
+      showToast("Perusahaan partner ditambahkan dan tampil di bagian bawah Beranda.");
+    },
+    onError: (e) => setError(errText(e)),
+  });
+
+  const deletePartner = useMutation({
+    mutationFn: (id: number) => api.deletePartnerCompany({ token, id }),
+    onSuccess: () => {
+      setConfirmDeletePartnerId(null);
+      refresh();
+      showToast("Perusahaan partner dihapus dari Beranda.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const setFeatured = useMutation({
+    mutationFn: (v: { id: number; featured: boolean }) =>
+      api.setTestimonialFeatured({ token, ...v }),
+    onSuccess: (_res, v) => {
+      refresh();
+      showToast(
+        v.featured
+          ? "Testimoni ditandai terpilih dan tampil di Beranda."
+          : "Testimoni disembunyikan dari Beranda.",
+      );
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const deleteTestimonial = useMutation({
+    mutationFn: (id: number) => api.deleteTestimonial({ token, id }),
+    onSuccess: () => {
+      setConfirmDeleteTestimonialId(null);
+      refresh();
+      showToast("Testimoni dihapus.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  async function onLogoFile(file: File | undefined) {
+    if (!file) return;
+    const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+    if (!allowed.includes(file.type)) {
+      setError("Logo harus berupa gambar PNG, JPG, WebP, atau GIF.");
+      return;
+    }
+    if (file.size > 2200000) {
+      setError("Ukuran logo maksimal sekitar 2 MB. Kecilkan dulu berkasnya, ya.");
+      return;
+    }
+    try {
+      const encoded = await fileToBase64(file);
+      setLogo({ ...encoded, fileName: file.name });
+      setLogoPreview(URL.createObjectURL(file));
+      setError("");
+    } catch {
+      setError("Berkas logo tidak bisa dibaca. Coba pilih gambar lain.");
+    }
+  }
+
+  return (
+    <section aria-label="Partner dan testimoni Beranda">
+      <h2 className="admin-h2">Logo Perusahaan Partner</h2>
+      <p className="sub">
+        Perusahaan yang sudah ikut kegiatan dengan KEI (misalnya in-house training lewat
+        Corporate). Logo tampil di bagian paling bawah Beranda; bila daftar kosong, bagian
+        itu tidak ditampilkan.
+      </p>
+      <div className="card" style={{ marginTop: 16 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!companyName.trim()) {
+              setError("Isi nama perusahaan terlebih dahulu.");
+              return;
+            }
+            if (!logo) {
+              setError("Pilih berkas logo perusahaan terlebih dahulu.");
+              return;
+            }
+            setError("");
+            addPartner.mutate();
+          }}
+        >
+          <div className="form-2col">
+            <div>
+              <label className="flabel" htmlFor="partner-name">Nama perusahaan</label>
+              <input
+                id="partner-name"
+                className="field"
+                value={companyName}
+                {...FIELDS.addPartnerCompany.name}
+                onChange={(e) => setCompanyName(e.target.value)}
+                placeholder="Mis. PT Contoh Sejahtera"
+              />
+            </div>
+            <div>
+              <label className="flabel" htmlFor="partner-logo">Logo perusahaan (gambar, wajib)</label>
+              <input
+                id="partner-logo"
+                className="field"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                aria-label="Pilih berkas logo perusahaan"
+                onChange={(e) => void onLogoFile(e.target.files?.[0])}
+              />
+            </div>
+          </div>
+          {logo && (
+            <div style={{ display: "flex", gap: 12, alignItems: "center", margin: "2px 0 14px", flexWrap: "wrap" }}>
+              {logoPreview && (
+                <img
+                  src={logoPreview}
+                  alt="Pratinjau logo perusahaan"
+                  style={{ height: 48, maxWidth: 170, objectFit: "contain" }}
+                />
+              )}
+              <span className="sub" style={{ fontSize: 13.5 }}>{logo.fileName}</span>
+              <button
+                type="button"
+                className="btn outline small"
+                onClick={() => { setLogo(null); setLogoPreview(""); }}
+              >
+                Hapus Pilihan Logo
+              </button>
+            </div>
+          )}
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <button type="submit" className="btn primary" disabled={addPartner.isPending}>
+            <Plus size={16} /> {addPartner.isPending ? "Menambah…" : "Tambah Perusahaan Partner"}
+          </button>
+        </form>
+      </div>
+
+      {data.isPending ? (
+        <p className="sub" style={{ marginTop: 18 }}>Memuat daftar partner…</p>
+      ) : data.isError ? (
+        <div className="card empty" style={{ marginTop: 18 }}>
+          <b>Daftar partner tidak bisa dimuat</b>
+          {errText(data.error)}
+        </div>
+      ) : partners.length === 0 ? (
+        <div className="card empty" style={{ marginTop: 18 }}>
+          <b>Belum ada perusahaan partner</b>
+          Tambah perusahaan pertama lewat form di atas; logonya langsung tampil di Beranda.
+        </div>
+      ) : (
+        <div className="partner-row" style={{ justifyContent: "flex-start", marginTop: 18 }}>
+          {partners.map((p) => (
+            <figure key={p.id} className="partner-logo">
+              {p.logoUrl ? (
+                <img src={p.logoUrl} alt={`Logo ${p.name}`} loading="lazy" />
+              ) : (
+                <span className="partner-name-only">{p.name}</span>
+              )}
+              <figcaption>{p.name}</figcaption>
+              {confirmDeletePartnerId === p.id ? (
+                <button
+                  type="button"
+                  className="btn danger-soft small"
+                  disabled={deletePartner.isPending}
+                  onClick={() => deletePartner.mutate(p.id)}
+                  aria-label={`Ya, hapus perusahaan partner ${p.name}`}
+                >
+                  Ya, Hapus
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn danger-soft small"
+                  onClick={() => setConfirmDeletePartnerId(p.id)}
+                  aria-label={`Hapus perusahaan partner ${p.name}`}
+                >
+                  <Trash2 size={14} /> Hapus
+                </button>
+              )}
+            </figure>
+          ))}
+        </div>
+      )}
+
+      <h2 className="admin-h2">Testimoni Member</h2>
+      <p className="sub">
+        Testimoni yang dikirim member lewat form “Bagikan Testimonimu” di Beranda. Tandai
+        “Tampilkan di Beranda” untuk menjadikannya testimoni terpilih; hanya yang ditandai
+        yang muncul di Beranda. Testimoni berlabel CONTOH adalah contoh pengisi carousel
+        (perusahaan dan perorangan) yang bisa disembunyikan atau dihapus kapan saja untuk
+        diganti testimoni asli.
+      </p>
+      {data.isPending ? (
+        <p className="sub" style={{ marginTop: 18 }}>Memuat testimoni…</p>
+      ) : testimonials.length === 0 ? (
+        <div className="card empty" style={{ marginTop: 18 }}>
+          <b>Belum ada testimoni masuk</b>
+          Member bisa mengirim testimoni lewat form “Bagikan Testimonimu” di Beranda.
+        </div>
+      ) : (
+        testimonials.map((t) => (
+          <article key={t.id} className="card" style={{ marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              {t.isExample && (
+                <span className="pill amber">
+                  CONTOH · {t.exampleKind === "perusahaan" ? "PERUSAHAAN" : "PERORANGAN"}
+                </span>
+              )}
+              <span className={`pill${t.featured ? "" : " gray"}`}>
+                {t.featured ? "TERPILIH · TAMPIL DI BERANDA" : "BELUM DITAMPILKAN"}
+              </span>
+              {!t.isExample && t.courseTitle && (
+                <span className="pill gray">{t.courseTitle}</span>
+              )}
+              <small className="sub">
+                {t.isExample
+                  ? `${t.displayName} · ${t.sourceLabel || t.accountName}`
+                  : `${t.displayName} (akun ${t.accountName})`}{" "}
+                • {fmtDateTime(t.createdAt)}
+              </small>
+            </div>
+            <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.6, margin: "12px 0 0" }}>{t.body}</p>
+            <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`btn small ${t.featured ? "outline" : "primary"}`}
+                disabled={setFeatured.isPending}
+                onClick={() => setFeatured.mutate({ id: t.id, featured: !t.featured })}
+                aria-label={
+                  t.featured
+                    ? `Sembunyikan testimoni ${t.displayName} dari Beranda`
+                    : `Tampilkan testimoni ${t.displayName} di Beranda`
+                }
+              >
+                {t.featured ? (
+                  <><X size={14} /> Sembunyikan dari Beranda</>
+                ) : (
+                  <><Check size={14} /> Tampilkan di Beranda</>
+                )}
+              </button>
+              {confirmDeleteTestimonialId === t.id ? (
+                <button
+                  type="button"
+                  className="btn danger-soft small"
+                  disabled={deleteTestimonial.isPending}
+                  onClick={() => deleteTestimonial.mutate(t.id)}
+                  aria-label={`Ya, hapus testimoni ${t.displayName}`}
+                >
+                  Ya, Hapus
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn danger-soft small"
+                  onClick={() => setConfirmDeleteTestimonialId(t.id)}
+                  aria-label={`Hapus testimoni ${t.displayName}`}
+                >
+                  <Trash2 size={14} /> Hapus
+                </button>
+              )}
+            </div>
+          </article>
+        ))
+      )}
+    </section>
+  );
+}
+
+
+// ---------- 10. Merchandise Store & stok ----------
+
+type MerchAdminItem = ApiResponse<typeof api, "adminMerchandise">["items"][number];
+
+function StockCell({
+  item, token, showToast,
+}: {
+  item: MerchAdminItem;
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState(String(item.stock));
+  const setStock = useMutation({
+    mutationFn: (stock: number) => api.setMerchStock({ token, id: item.id, stock }),
+    onSuccess: (_res, stock) => {
+      void queryClient.invalidateQueries();
+      showToast(
+        stock === 0
+          ? `Stok ${item.name} ditandai habis.`
+          : `Stok ${item.name} sekarang ${stock} pcs.`,
+      );
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+  const apply = (stock: number) => {
+    if (!Number.isFinite(stock) || stock < 0) {
+      showToast("Stok harus berupa angka 0 atau lebih.");
+      return;
+    }
+    setStock.mutate(Math.floor(stock));
+  };
+  return (
+    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      <button
+        type="button"
+        className="btn outline small"
+        disabled={setStock.isPending || item.stock <= 0}
+        onClick={() => apply(item.stock - 1)}
+        aria-label={`Kurangi stok ${item.name}`}
+      >
+        −
+      </button>
+      <input
+        className="field"
+        style={{ width: 72, margin: 0, padding: "7px 9px", textAlign: "center" }}
+        inputMode="numeric"
+        value={value}
+        {...FIELDS.setMerchStock.stock}
+        onChange={(e) => setValue(e.target.value)}
+        aria-label={`Jumlah stok ${item.name}`}
+      />
+      <button
+        type="button"
+        className="btn outline small"
+        disabled={setStock.isPending}
+        onClick={() => apply(item.stock + 1)}
+        aria-label={`Tambah stok ${item.name}`}
+      >
+        +
+      </button>
+      <button
+        type="button"
+        className="btn soft small"
+        disabled={setStock.isPending}
+        onClick={() => apply(Number(value))}
+        aria-label={`Simpan stok ${item.name}`}
+      >
+        Simpan
+      </button>
+      <button
+        type="button"
+        className="btn danger-soft small"
+        disabled={setStock.isPending || item.stock === 0}
+        onClick={() => apply(0)}
+        aria-label={`Tandai ${item.name} habis`}
+      >
+        Tandai Habis
+      </button>
+    </div>
+  );
+}
+
+function MerchandiseTab({ token, showToast }: { token: string; showToast: (m: string) => void }) {
+  const queryClient = useQueryClient();
+  const data = useQuery({
+    queryKey: ["admin-merchandise", token],
+    queryFn: () => api.adminMerchandise({ token }),
+  });
+  const items = data.data?.items ?? [];
+  const orders = data.data?.orders ?? [];
+
+  const [editing, setEditing] = useState<MerchAdminItem | null>(null);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [price, setPrice] = useState("");
+  const [coinPrice, setCoinPrice] = useState("");
+  const [stock, setStock] = useState("20");
+  const [active, setActive] = useState(true);
+  const [cover, setCover] = useState<{ dataBase64: string; mimeType: string; fileName: string } | null>(null);
+  const [coverPreview, setCoverPreview] = useState("");
+  const [error, setError] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const resetForm = () => {
+    setEditing(null);
+    setName("");
+    setDescription("");
+    setPrice("");
+    setCoinPrice("");
+    setStock("20");
+    setActive(true);
+    setCover(null);
+    setCoverPreview("");
+    setError("");
+  };
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.saveMerchandise({
+        token,
+        id: editing?.id ?? null,
+        name,
+        description,
+        price: Number(price),
+        coinPrice: Number(coinPrice),
+        stock: Number(stock),
+        active,
+        cover: cover ? { dataBase64: cover.dataBase64, mimeType: cover.mimeType } : null,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+      showToast(editing ? "Merchandise diperbarui." : "Merchandise ditambahkan ke Store.");
+      resetForm();
+    },
+    onError: (e) => setError(errText(e)),
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deleteMerchandise({ token, id }),
+    onSuccess: () => {
+      setConfirmDeleteId(null);
+      void queryClient.invalidateQueries();
+      showToast("Merchandise dihapus dari Store.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const startEdit = (item: MerchAdminItem) => {
+    setEditing(item);
+    setName(item.name);
+    setDescription(item.description);
+    setPrice(String(item.price));
+    setCoinPrice(String(item.coinPrice));
+    setStock(String(item.stock));
+    setActive(item.active);
+    setCover(null);
+    setCoverPreview(item.coverUrl ?? "");
+    setError("");
+  };
+
+  async function onCoverFile(file: File | undefined) {
+    if (!file) return;
+    const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+    if (!allowed.includes(file.type)) {
+      setError("Cover harus berupa gambar PNG, JPG, WebP, atau GIF.");
+      return;
+    }
+    if (file.size > 2200000) {
+      setError("Ukuran cover maksimal sekitar 2 MB. Kecilkan dulu berkasnya, ya.");
+      return;
+    }
+    try {
+      const encoded = await fileToBase64(file);
+      setCover({ ...encoded, fileName: file.name });
+      setCoverPreview(URL.createObjectURL(file));
+      setError("");
+    } catch {
+      setError("Berkas cover tidak bisa dibaca. Coba pilih gambar lain.");
+    }
+  }
+
+  return (
+    <section aria-label="Merchandise Store dan stok">
+      <h2 className="admin-h2">Daftar Stok Merchandise</h2>
+      <p className="sub">
+        Stok berkurang otomatis setiap ada pembelian merchandise yang berhasil, baik dibayar
+        dengan koin maupun transfer bank. Stok 0 berarti habis dan tidak bisa dibeli.
+      </p>
+      {data.isPending ? (
+        <p className="sub" style={{ marginTop: 18 }}>Memuat merchandise…</p>
+      ) : data.isError ? (
+        <div className="card empty" style={{ marginTop: 18 }}>
+          <b>Merchandise tidak bisa dimuat</b>
+          {errText(data.error)}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="card empty" style={{ marginTop: 18 }}>
+          <b>Belum ada merchandise</b>
+          Tambah merchandise pertama lewat form di bawah.
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr>
+                <th>Merchandise</th><th>Harga</th><th>Stok Saat Ini</th>
+                <th>Status</th><th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <b>{item.name}</b>
+                    {item.description && (
+                      <><br /><small className="sub">{item.description}</small></>
+                    )}
+                  </td>
+                  <td>
+                    {rupiah(item.price)}
+                    <br />
+                    <small className="sub">{item.coinPrice.toLocaleString("id-ID")} koin</small>
+                  </td>
+                  <td>
+                    <StockCell
+                      key={`${item.id}-${item.stock}`}
+                      item={item}
+                      token={token}
+                      showToast={showToast}
+                    />
+                  </td>
+                  <td>
+                    {!item.active ? (
+                      <span className="pill gray">NONAKTIF</span>
+                    ) : item.stock > 0 ? (
+                      <span className="pill">TERSEDIA</span>
+                    ) : (
+                      <span className="pill amber">HABIS</span>
+                    )}
+                  </td>
+                  <td>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn outline small"
+                        onClick={() => startEdit(item)}
+                        aria-label={`Edit merchandise ${item.name}`}
+                      >
+                        <Pencil size={14} /> Edit
+                      </button>
+                      {confirmDeleteId === item.id ? (
+                        <button
+                          type="button"
+                          className="btn danger-soft small"
+                          disabled={remove.isPending}
+                          onClick={() => remove.mutate(item.id)}
+                          aria-label={`Ya, hapus merchandise ${item.name}`}
+                        >
+                          Ya, Hapus
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn danger-soft small"
+                          onClick={() => setConfirmDeleteId(item.id)}
+                          aria-label={`Hapus merchandise ${item.name}`}
+                        >
+                          <Trash2 size={14} /> Hapus
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2 className="admin-h2">{editing ? `Edit ${editing.name}` : "Tambah Merchandise"}</h2>
+      <div className="card" style={{ marginTop: 12 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!name.trim()) {
+              setError("Isi nama merchandise terlebih dahulu.");
+              return;
+            }
+            if (!price.trim() || Number(price) < 0 || !Number.isFinite(Number(price))) {
+              setError("Isi harga merchandise (Rp) yang valid.");
+              return;
+            }
+            if (!coinPrice.trim() || Number(coinPrice) < 0 || !Number.isFinite(Number(coinPrice))) {
+              setError("Isi harga koin yang valid (kurs 1 koin = Rp100).");
+              return;
+            }
+            if (!stock.trim() || Number(stock) < 0 || !Number.isFinite(Number(stock))) {
+              setError("Isi jumlah stok yang valid.");
+              return;
+            }
+            setError("");
+            save.mutate();
+          }}
+        >
+          <div className="form-2col">
+            <div>
+              <label className="flabel" htmlFor="merch-name">Nama merchandise</label>
+              <input
+                id="merch-name"
+                className="field"
+                value={name}
+                {...FIELDS.saveMerchandise.name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Mis. Kaos KEI"
+              />
+            </div>
+            <div>
+              <label className="flabel" htmlFor="merch-cover">Cover / foto (gambar)</label>
+              <input
+                id="merch-cover"
+                className="field"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                aria-label="Pilih berkas cover merchandise"
+                onChange={(e) => void onCoverFile(e.target.files?.[0])}
+              />
+            </div>
+          </div>
+          {coverPreview && (
+            <div style={{ display: "flex", gap: 12, alignItems: "center", margin: "2px 0 14px", flexWrap: "wrap" }}>
+              <img
+                src={coverPreview}
+                alt="Pratinjau cover merchandise"
+                style={{ height: 64, width: 64, objectFit: "cover", borderRadius: 10 }}
+              />
+              {cover && <span className="sub" style={{ fontSize: 13.5 }}>{cover.fileName}</span>}
+            </div>
+          )}
+          <label className="flabel" htmlFor="merch-desc">Deskripsi singkat</label>
+          <textarea
+            id="merch-desc"
+            className="field"
+            style={{ height: 76 }}
+            value={description}
+            {...FIELDS.saveMerchandise.description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Ceritakan singkat merchandise ini…"
+          />
+          <div className="form-2col">
+            <div>
+              <label className="flabel" htmlFor="merch-price">Harga (Rp)</label>
+              <input
+                id="merch-price"
+                className="field"
+                inputMode="numeric"
+                value={price}
+                {...FIELDS.saveMerchandise.price}
+                onChange={(e) => {
+                  setPrice(e.target.value);
+                  const n = Number(e.target.value);
+                  if (Number.isFinite(n) && n >= 0) setCoinPrice(String(Math.round(n / 100)));
+                }}
+                placeholder="Mis. 89000"
+              />
+            </div>
+            <div>
+              <label className="flabel" htmlFor="merch-coin-price">Harga koin (1 koin = Rp100)</label>
+              <input
+                id="merch-coin-price"
+                className="field"
+                inputMode="numeric"
+                value={coinPrice}
+                {...FIELDS.saveMerchandise.coinPrice}
+                onChange={(e) => setCoinPrice(e.target.value)}
+                placeholder="Mis. 890"
+              />
+            </div>
+          </div>
+          <div className="form-2col">
+            <div>
+              <label className="flabel" htmlFor="merch-stock">Stok (pcs)</label>
+              <input
+                id="merch-stock"
+                className="field"
+                inputMode="numeric"
+                value={stock}
+                {...FIELDS.saveMerchandise.stock}
+                onChange={(e) => setStock(e.target.value)}
+                placeholder="Mis. 20"
+              />
+            </div>
+            <label style={{ display: "flex", gap: 9, alignItems: "center", marginTop: 26 }}>
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={(e) => setActive(e.target.checked)}
+                style={{ width: 19, height: 19, accentColor: "var(--accent)" }}
+              />
+              Aktif (tampil dan bisa dibeli di Store)
+            </label>
+          </div>
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button type="submit" className="btn primary" disabled={save.isPending}>
+              {save.isPending ? "Menyimpan…" : editing ? "Simpan Merchandise" : "Tambah Merchandise"}
+            </button>
+            {editing && (
+              <button type="button" className="btn outline" onClick={resetForm}>
+                Batal Edit
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+
+      <h2 className="admin-h2">Pesanan Merchandise Terakhir</h2>
+      {orders.length === 0 ? (
+        <div className="card empty">
+          <b>Belum ada pesanan merchandise</b>
+          Pesanan dari Store akan muncul di sini dan masuk rekap penjualan.
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr><th>Tanggal</th><th>Pembeli</th><th>Merchandise</th><th>Pembayaran</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {orders.slice(0, 30).map((o) => (
+                <tr key={o.id}>
+                  <td>{fmtDateTime(o.createdAt)}</td>
+                  <td>{o.buyerName}</td>
+                  <td>{o.itemName}</td>
+                  <td>
+                    {o.paymentMethod === "koin"
+                      ? `${o.coinAmount.toLocaleString("id-ID")} koin`
+                      : `Transfer ${rupiah(o.amount)}`}
+                  </td>
+                  <td>
+                    <span className={`pill${o.status === "lunas" ? "" : " amber"}`}>
+                      {o.status === "lunas" ? "LUNAS" : "MENUNGGU PEMBAYARAN"}
+                    </span>
                   </td>
                 </tr>
               ))}

@@ -50,6 +50,41 @@
       "when": 1796625004309,
       "tag": "0007_sistem_koin_klaim_topup",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796625803078,
+      "tag": "0008_partner_perusahaan_dan_testimoni",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796626087042,
+      "tag": "0009_store_merchandise_dan_stok",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796626087042,
+      "tag": "0010_centang_verifikasi_biru_anggota",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796628250069,
+      "tag": "0011_tandai_testimoni_contoh",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796628641854,
+      "tag": "0012_tanggal_lahir_dan_ucapan_ulang_tahun",
+      "breakpoints": true
     }
   ]
 }

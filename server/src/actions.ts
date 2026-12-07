@@ -42,10 +42,12 @@ const userShape = z.object({
   role: z.enum(["member", "mentor", "admin"]),
   headline: z.string(),
   city: z.string(),
+  birthDate: z.string().nullable(),
   referralCode: z.string(),
   points: z.number(),
   coinBalance: z.number(),
   credentialPoints: z.number(),
+  verified: z.boolean(),
   createdAt: z.string(),
 });
 
@@ -57,10 +59,12 @@ function pubUser(u: UserRow): z.infer<typeof userShape> {
     role: u.role,
     headline: u.headline,
     city: u.city,
+    birthDate: u.birthDate,
     referralCode: u.referralCode,
     points: u.points,
     coinBalance: u.coinBalance,
     credentialPoints: u.credentialPoints,
+    verified: u.verified === 1,
     createdAt: u.createdAt.toISOString(),
   };
 }
@@ -819,6 +823,9 @@ const GIFT_CATALOG = [
 ] as const;
 const COIN_CLAIM_AMOUNT = 10;
 const COIN_CLAIM_INTERVAL_MS = 60 * 60 * 1000;
+// Hadiah referral berupa koin: pemilik kode +100, pendaftar yang memakai kode +50.
+const REFERRAL_OWNER_COINS = 100;
+const REFERRAL_JOINER_COINS = 50;
 const DEFAULT_COIN_PACKAGES = [
   { coins: 100, price: 10000 },
   { coins: 500, price: 45000 },
@@ -845,6 +852,242 @@ async function ensureCoinPackages(db: Db): Promise<void> {
   }
   await db.insert(schema.appMeta).values({ key: "coin_packages_seeded", value: "1" });
 }
+
+// Katalog awal merchandise KEI di Store (harga awal dari Mas Paijo, bisa diubah
+// admin). Harga koin mengikuti kurs 1 koin = Rp100. Stok awal 20 pcs per item.
+const DEFAULT_MERCHANDISE = [
+  {
+    slug: "kaos-kei",
+    name: "Kaos KEI",
+    description:
+      "Kaos hijau KEI yang nyaman dipakai belajar, live class, dan kopdar komunitas.",
+    price: 89000,
+    coinPrice: 890,
+  },
+  {
+    slug: "hoodie-kei",
+    name: "Hoodie KEI",
+    description:
+      "Hoodie hangat berwarna hijau KEI untuk menemani sesi belajar dan kegiatan komunitas.",
+    price: 149000,
+    coinPrice: 1490,
+  },
+  {
+    slug: "tumbler-kei",
+    name: "Tumbler KEI",
+    description: "Tumbler hijau KEI untuk kopi atau teh saat mengerjakan spreadsheet.",
+    price: 59000,
+    coinPrice: 590,
+  },
+  {
+    slug: "mug-kei",
+    name: "Mug KEI",
+    description: "Mug keramik hijau KEI untuk meja kerja dan sesi belajar santai.",
+    price: 45000,
+    coinPrice: 450,
+  },
+  {
+    slug: "sticker-pack-kei",
+    name: "Sticker Pack KEI",
+    description: "Paket stiker warna-warni untuk laptop, notebook, dan tumbler kamu.",
+    price: 15000,
+    coinPrice: 150,
+  },
+  {
+    slug: "notebook-kei",
+    name: "Notebook KEI",
+    description: "Notebook hijau KEI untuk mencatat rumus, ide, dan rencana belajar.",
+    price: 35000,
+    coinPrice: 350,
+  },
+];
+
+async function ensureMerchandise(db: Db): Promise<void> {
+  const meta = await db
+    .select()
+    .from(schema.appMeta)
+    .where(eq(schema.appMeta.key, "merchandise_seeded"))
+    .limit(1);
+  if (meta.length > 0) return;
+  const existing = await db.select({ id: schema.merchandise.id }).from(schema.merchandise).limit(1);
+  if (existing.length === 0) {
+    for (const [i, item] of DEFAULT_MERCHANDISE.entries()) {
+      await db.insert(schema.merchandise).values({ ...item, stock: 20, active: 1, sort: i });
+    }
+  }
+  await db.insert(schema.appMeta).values({ key: "merchandise_seeded", value: "1" });
+}
+
+// 10 testimoni contoh yang diminta Mas Paijo (5 perusahaan + 5 perorangan)
+// untuk mengisi carousel Beranda. Semuanya ditandai is_example=1 dan tampil
+// berlabel CONTOH di Dashboard Admin (dan label kecil di kartu Beranda),
+// sehingga mudah disembunyikan/dihapus admin dan diganti testimoni asli.
+// Di-seed sekali lewat action seedExampleTestimonials (post-submit);
+// penanda app_meta mencegah testimoni contoh yang sudah dihapus admin
+// muncul lagi. Testimoni asli member tidak disentuh.
+const EXAMPLE_TESTIMONIALS: Array<{
+  key: string;
+  kind: "perusahaan" | "perorangan";
+  displayName: string;
+  sourceLabel: string;
+  courseSlug?: string;
+  body: string;
+}> = [
+  {
+    key: "contoh-perusahaan-logistik",
+    kind: "perusahaan",
+    displayName: "Ratna Wijaya",
+    sourceLabel: "HRD Manager · PT Nusantara Logistik",
+    body: "Tim admin gudang kami mengikuti pelatihan Excel bersama KEI. Rekap stok dan pengiriman yang dulu dikerjakan manual sekarang memakai template yang rapi, jadi laporan mingguan selesai jauh lebih cepat dan kesalahan input berkurang.",
+  },
+  {
+    key: "contoh-perorangan-level-1",
+    kind: "perorangan",
+    displayName: "Siti Rahmawati",
+    sourceLabel: "Member KEI · Level 1 Fundamentals",
+    courseSlug: "level-1-fundamentals",
+    body: "Dulu saya takut duluan melihat rumus Excel. Setelah ikut Level 1 di KEI, data mentah yang berantakan sekarang bisa saya rapikan sendiri, dan rumus dasar seperti SUMIF sudah jadi pekerjaan sehari-hari.",
+  },
+  {
+    key: "contoh-perusahaan-retail",
+    kind: "perusahaan",
+    displayName: "Budi Santoso",
+    sourceLabel: "Manajer Operasional · PT Sinar Retail Indonesia",
+    body: "Kami belajar membuat dashboard penjualan cabang dengan PivotTable. Sekarang data penjualan tiap cabang tinggal diperbarui, lalu ringkasannya siap dibaca direksi tanpa harus menyusun laporan dari awal lagi.",
+  },
+  {
+    key: "contoh-perorangan-level-2",
+    kind: "perorangan",
+    displayName: "Rizky Ramadhan",
+    sourceLabel: "Member KEI · Level 2 Analysis",
+    courseSlug: "level-2-analysis",
+    body: "Materi PivotTable dan visualisasi di Level 2 sangat terasa manfaatnya. Laporan penjualan untuk atasan yang dulu berupa tabel panjang sekarang jadi ringkasan yang jelas dan enak dibaca.",
+  },
+  {
+    key: "contoh-perusahaan-manufaktur",
+    kind: "perusahaan",
+    displayName: "Dewi Anggraini",
+    sourceLabel: "Kepala Bagian Keuangan · PT Cakra Manufaktur",
+    body: "Pelatihan KEI membantu tim keuangan kami menertibkan rekonsiliasi dan validasi data. Proses tutup buku bulanan jadi lebih teratur karena format data dari tiap bagian sekarang seragam.",
+  },
+  {
+    key: "contoh-perorangan-hrd",
+    kind: "perorangan",
+    displayName: "Putri Ayu Lestari",
+    sourceLabel: "Member KEI · Excel for HRD",
+    courseSlug: "excel-for-hrd",
+    body: "Sebagai staf HRD, saya terbantu sekali dengan materi rekap absensi, lembur, dan data karyawan. Pekerjaan yang dulu memakan waktu berjam-jam sekarang bisa selesai jauh lebih singkat.",
+  },
+  {
+    key: "contoh-perusahaan-konsultan",
+    kind: "perusahaan",
+    displayName: "Andi Pratama",
+    sourceLabel: "HRD · PT Mitra Konsultan Bisnis",
+    body: "Peserta kami kemampuannya beragam, dari yang baru kenal Excel sampai yang sudah mahir. Materi KEI disusun bertahap dan penuh praktik sesuai pekerjaan, jadi semua peserta bisa mengikuti dan langsung memakainya.",
+  },
+  {
+    key: "contoh-perorangan-level-4",
+    kind: "perorangan",
+    displayName: "Fajar Nugroho",
+    sourceLabel: "Member KEI · Level 4 Dashboard",
+    courseSlug: "level-4-dashboard",
+    body: "Di Level 4 saya belajar membuat dashboard interaktif dengan lookup dan slicer. Sekarang atasan bisa melihat performa tim per bulan hanya dengan memilih filter, tanpa meminta saya membuat laporan baru.",
+  },
+  {
+    key: "contoh-perusahaan-properti",
+    kind: "perusahaan",
+    displayName: "Maya Kusuma",
+    sourceLabel: "Manajer Administrasi · PT Artha Properti Group",
+    body: "Data unit, pembayaran, dan jadwal serah terima kami sekarang terkelola rapi setelah tim administrasi belajar di KEI. Mencari data pelanggan jadi cepat, dan laporan untuk manajemen tidak lagi dikejar-kejar.",
+  },
+  {
+    key: "contoh-perorangan-level-5",
+    kind: "perorangan",
+    displayName: "Nadia Safitri",
+    sourceLabel: "Member KEI · Level 5 Automation",
+    courseSlug: "level-5-automation",
+    body: "Materi Power Query di Level 5 mengubah cara saya bekerja. Banyak file laporan yang dulu digabung satu per satu sekarang cukup di-refresh sekali klik, dan hasilnya langsung siap diolah.",
+  },
+];
+
+async function seedExampleTestimonials(
+  db: Db,
+): Promise<{ inserted: number; totalExamples: number }> {
+  const existingExamples = await db
+    .select()
+    .from(schema.testimonials)
+    .where(eq(schema.testimonials.isExample, 1));
+  const meta = await db
+    .select()
+    .from(schema.appMeta)
+    .where(eq(schema.appMeta.key, "example_testimonials_seeded"))
+    .limit(1);
+  // Sudah pernah di-seed: jangan hidupkan lagi yang sudah dihapus admin.
+  if (meta.length > 0) {
+    return { inserted: 0, totalExamples: existingExamples.length };
+  }
+  await seedCatalog(db);
+  const courseRows = await db.select().from(schema.courses);
+  const courseBySlug = new Map(courseRows.map((c) => [c.slug, c.id]));
+  const existingKeys = new Set(
+    existingExamples.map((t) => t.exampleKey).filter((k): k is string => Boolean(k)),
+  );
+  let inserted = 0;
+  // Disisipkan terbalik agar urutan tampil (id terbesar dulu) berselang-seling
+  // perusahaan dan perorangan seperti susunan EXAMPLE_TESTIMONIALS.
+  for (const item of [...EXAMPLE_TESTIMONIALS].reverse()) {
+    if (existingKeys.has(item.key)) continue;
+    await db.insert(schema.testimonials).values({
+      userId: 0,
+      displayName: item.displayName,
+      body: item.body,
+      courseId: item.courseSlug ? (courseBySlug.get(item.courseSlug) ?? null) : null,
+      featured: 1,
+      isExample: 1,
+      exampleKind: item.kind,
+      sourceLabel: item.sourceLabel,
+      exampleKey: item.key,
+    });
+    inserted++;
+  }
+  await db.insert(schema.appMeta).values({ key: "example_testimonials_seeded", value: "1" });
+  return { inserted, totalExamples: existingExamples.length + inserted };
+}
+
+// Unggahan gambar (logo partner / cover merchandise): validasi tipe lalu simpan
+// sebagai blob milik artifact, kembalikan blob key-nya.
+async function storeImageUpload(
+  ctx: Ctx,
+  prefix: string,
+  image: { dataBase64: string; mimeType: string },
+): Promise<string> {
+  const extByMime: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+  };
+  const ext = extByMime[image.mimeType];
+  if (!ext) throw new Error("Gambar harus berupa PNG, JPG, WebP, atau GIF.");
+  let bytes: Uint8Array;
+  try {
+    const binary = atob(image.dataBase64);
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  } catch {
+    throw new Error("Berkas gambar tidak bisa dibaca. Coba pilih gambar lain.");
+  }
+  if (bytes.length === 0) throw new Error("Berkas gambar kosong.");
+  const key = `${prefix}/${randomHex(12)}.${ext}`;
+  await ctx.blobs.put(key, bytes, { contentType: image.mimeType });
+  return key;
+}
+
+const imageUploadField = z.object({
+  dataBase64: z.string().min(1).max(3000000),
+  mimeType: z.string().max(60),
+});
+
 const GIFT_KEYS = GIFT_CATALOG.map((g) => g.key) as unknown as readonly [
   "kopi", "jempol", "bunga", "bintang", "buku",
 ];
@@ -863,6 +1106,7 @@ async function ensureReferralCodes(db: Db): Promise<void> {
   );
   const taken = new Set(codeRows.map((c) => c.code));
   for (const u of userRows) {
+    if (u.email === KEI_TEAM_EMAIL) continue;
     if (ownersWithCode.has(u.id) || taken.has(u.referralCode)) continue;
     await db.insert(schema.referralCodes).values({
       code: u.referralCode,
@@ -886,6 +1130,239 @@ function assertValidDate(value: string): void {
   const d = new Date(`${value}T00:00:00Z`);
   if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value)
     throw new Error("Tanggal tidak valid.");
+}
+
+// ---------- ulang tahun member & ucapan otomatis ----------
+// Tanggal lahir hanya berasal dari isian member sendiri (profil/pendaftaran);
+// member tanpa tanggal lahir tidak masuk daftar dan tidak menerima ucapan.
+// Semua perhitungan hari memakai zona Asia/Jakarta (WIB).
+
+const KEI_TEAM_EMAIL = "kei-team@kei.example";
+const BIRTHDAY_TEMPLATE_KEY = "birthday_greeting_template";
+const DEFAULT_BIRTHDAY_TEMPLATE =
+  "Selamat ulang tahun, {nama}! 🎂\n\n" +
+  "Di usia {umur} tahun ini, semoga sehat selalu, rezekinya lancar, dan makin jago Excel-nya. " +
+  "Terima kasih sudah belajar dan bertumbuh bersama KEI Komunitas Excel Indonesia.\n\n" +
+  "Salam hangat,\nKEI Team";
+
+function jakartaToday(): { year: number; month: number; day: number; key: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date());
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? "0");
+  const year = get("year");
+  const month = get("month");
+  const day = get("day");
+  const key = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return { year, month, day, key };
+}
+
+function addDaysToKey(key: string, days: number): string {
+  const d = new Date(`${key}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function mondayOfKey(key: string): string {
+  const d = new Date(`${key}T12:00:00Z`);
+  const dow = (d.getUTCDay() + 6) % 7; // Senin = 0
+  return addDaysToKey(key, -dow);
+}
+
+const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+// Tanggal ulang tahun pada tahun tertentu; lahir 29 Februari dirayakan
+// 28 Februari pada tahun bukan kabisat.
+function birthdayOccurrenceKey(birthDate: string, year: number): string {
+  const [, m = "01", dRaw = "01"] = birthDate.split("-");
+  let d = dRaw;
+  if (m === "02" && dRaw === "29" && !isLeapYear(year)) d = "28";
+  return `${year}-${m}-${d}`;
+}
+
+// Validasi tanggal lahir dari isian member: kosong = belum diisi (null).
+function parseBirthDate(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  assertValidDate(value);
+  const year = Number(value.slice(0, 4));
+  const today = jakartaToday();
+  if (year < 1900 || value > today.key || today.year - year > 120)
+    throw new Error("Tanggal lahir tidak masuk akal. Periksa lagi tanggalnya, ya.");
+  return value;
+}
+
+type BirthdayEntry = {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  verified: boolean;
+  birthDate: string;
+  occurrenceDate: string;
+  turningAge: number;
+  isToday: boolean;
+  greetingSent: boolean;
+};
+
+const birthdayEntryShape = z.object({
+  id: z.number(),
+  name: z.string(),
+  email: z.string(),
+  role: z.string(),
+  verified: z.boolean(),
+  birthDate: z.string(),
+  occurrenceDate: z.string(),
+  turningAge: z.number(),
+  isToday: z.boolean(),
+  greetingSent: z.boolean(),
+});
+
+function birthdayEntry(
+  u: UserRow,
+  occurrenceDate: string,
+  todayKey: string,
+  greetedUserIds: Set<number>,
+): BirthdayEntry {
+  const birthYear = Number((u.birthDate ?? "1970").slice(0, 4));
+  const occurrenceYear = Number(occurrenceDate.slice(0, 4));
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    role: u.role,
+    verified: u.verified === 1,
+    birthDate: u.birthDate ?? "",
+    occurrenceDate,
+    turningAge: occurrenceYear - birthYear,
+    isToday: occurrenceDate === todayKey,
+    greetingSent: greetedUserIds.has(u.id),
+  };
+}
+
+// Daftar ulang tahun hari ini / minggu ini (Senin–Minggu) / bulan ini.
+function collectBirthdays(
+  userRows: UserRow[],
+  greetedThisYear: Set<number>,
+): { today: BirthdayEntry[]; week: BirthdayEntry[]; month: BirthdayEntry[] } {
+  const today = jakartaToday();
+  const weekStart = mondayOfKey(today.key);
+  const weekEnd = addDaysToKey(weekStart, 6);
+  const withBirthDate = userRows.filter(
+    (u) => u.birthDate && u.email !== KEI_TEAM_EMAIL,
+  );
+  const todayList: BirthdayEntry[] = [];
+  const weekList: BirthdayEntry[] = [];
+  const monthList: BirthdayEntry[] = [];
+  for (const u of withBirthDate) {
+    const birthDate = u.birthDate ?? "";
+    const thisYear = birthdayOccurrenceKey(birthDate, today.year);
+    if (thisYear === today.key)
+      todayList.push(birthdayEntry(u, thisYear, today.key, greetedThisYear));
+    if (Number(thisYear.slice(5, 7)) === today.month)
+      monthList.push(birthdayEntry(u, thisYear, today.key, greetedThisYear));
+    // Minggu bisa menyeberang bulan/tahun, jadi cek tahun sekitarnya juga.
+    for (const y of [today.year - 1, today.year, today.year + 1]) {
+      const occ = birthdayOccurrenceKey(birthDate, y);
+      if (occ >= weekStart && occ <= weekEnd) {
+        weekList.push(birthdayEntry(u, occ, today.key, greetedThisYear));
+        break;
+      }
+    }
+  }
+  const byDateThenName = (a: BirthdayEntry, b: BirthdayEntry) =>
+    a.occurrenceDate.localeCompare(b.occurrenceDate) || a.name.localeCompare(b.name);
+  todayList.sort(byDateThenName);
+  weekList.sort(byDateThenName);
+  monthList.sort(byDateThenName);
+  return { today: todayList, week: weekList, month: monthList };
+}
+
+async function getBirthdayTemplate(db: Db): Promise<string> {
+  const rows = await db
+    .select()
+    .from(schema.appMeta)
+    .where(eq(schema.appMeta.key, BIRTHDAY_TEMPLATE_KEY))
+    .limit(1);
+  const value = rows[0]?.value.trim();
+  return value ? value : DEFAULT_BIRTHDAY_TEMPLATE;
+}
+
+function renderBirthdayGreeting(template: string, name: string, turningAge: number): string {
+  return template
+    .replaceAll("{nama}", name)
+    .replaceAll("{umur}", String(turningAge));
+}
+
+// Akun sistem "KEI Team": pengirim ucapan ulang tahun otomatis di halaman
+// Pesan. Kata sandinya acak dan tidak diketahui siapa pun; akun ini tidak
+// dihitung sebagai member/mentor dan tidak tampil di rekap anggota.
+async function ensureKeiTeam(db: Db): Promise<UserRow | null> {
+  const existing = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.email, KEI_TEAM_EMAIL))
+    .limit(1);
+  if (existing[0]) return existing[0];
+  const anyUser = await db.select({ id: schema.users.id }).from(schema.users).limit(1);
+  // Jangan buat sebelum ada akun pertama (bootstrap admin harus tetap pertama).
+  if (anyUser.length === 0) return null;
+  const salt = randomHex(16);
+  const inserted = await db
+    .insert(schema.users)
+    .values({
+      name: "KEI Team",
+      email: KEI_TEAM_EMAIL,
+      passwordHash: await hashPassword(randomHex(32), salt),
+      salt,
+      role: "admin",
+      headline: "Tim resmi KEI Learning Ecosystem",
+      city: "",
+      referralCode: `KEI-TEAM-${randomHex(4).toUpperCase()}`,
+      verified: 1,
+    })
+    .returning();
+  return inserted[0] ?? null;
+}
+
+// Kirim ucapan ulang tahun otomatis untuk member yang berulang tahun hari
+// ini (WIB) dan belum menerima ucapan tahun ini. Idempoten: aman dipanggil
+// berkali-kali (jadwal harian, admin membuka dashboard, member login).
+async function dispatchBirthdayGreetings(
+  db: Db,
+): Promise<{ sent: number; totalToday: number; date: string }> {
+  const today = jakartaToday();
+  const userRows = await db.select().from(schema.users);
+  const greetedRows = await db
+    .select()
+    .from(schema.birthdayGreetings)
+    .where(eq(schema.birthdayGreetings.greetingYear, today.year));
+  const greeted = new Set(greetedRows.map((g) => g.userId));
+  const { today: todayList } = collectBirthdays(userRows, greeted);
+  const pending = todayList.filter((e) => !e.greetingSent);
+  if (pending.length === 0)
+    return { sent: 0, totalToday: todayList.length, date: today.key };
+  const keiTeam = await ensureKeiTeam(db);
+  if (!keiTeam) return { sent: 0, totalToday: todayList.length, date: today.key };
+  const template = await getBirthdayTemplate(db);
+  let sent = 0;
+  for (const entry of pending) {
+    const message = renderBirthdayGreeting(template, entry.name, entry.turningAge);
+    await db.insert(schema.messages).values({
+      senderId: keiTeam.id,
+      recipientId: entry.id,
+      body: message,
+      kind: "text",
+    });
+    await db.insert(schema.birthdayGreetings).values({
+      userId: entry.id,
+      greetingYear: today.year,
+      message,
+      status: "terkirim",
+    });
+    sent++;
+  }
+  return { sent, totalToday: todayList.length, date: today.key };
 }
 
 
@@ -1074,6 +1551,23 @@ export const Actions = {
     },
   }),
 
+  seedExampleTestimonials: defineAction({
+    description:
+      "Mengisi 10 testimoni contoh (5 perusahaan dan 5 perorangan) yang tampil di carousel Beranda dan berlabel CONTOH di Dashboard Admin; hanya berjalan sekali dan tidak menghapus testimoni asli.",
+    request: z.object({}),
+    response: z.object({
+      ok: z.literal(true),
+      inserted: z.number(),
+      totalExamples: z.number(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const result = await seedExampleTestimonials(db);
+      ctx.invalidateQueries();
+      return { ok: true as const, ...result };
+    },
+  }),
+
   register: defineAction({
     description: "Mendaftarkan akun baru KEI Learning dengan email dan kata sandi.",
     request: z.object({
@@ -1083,12 +1577,14 @@ export const Actions = {
       role: z.enum(["member", "mentor"]).default("member"),
       headline: z.string().trim().max(120).default(""),
       city: z.string().trim().max(60).default(""),
+      birthDate: z.string().trim().max(10).default(""),
       referralCode: z.string().trim().max(40).default(""),
     }),
     response: z.object({ token: z.string(), user: userShape }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       await seedCatalog(db);
+      const birthDate = parseBirthDate(args.birthDate);
       const existing = await db
         .select({ id: schema.users.id })
         .from(schema.users)
@@ -1151,9 +1647,12 @@ export const Actions = {
           role: isFirst ? "admin" : args.role,
           headline: args.headline,
           city: args.city,
+          birthDate,
           referralCode: code,
           referredBy,
           referredCode,
+          // Daftar pakai kode referral valid: saldo awal +50 koin.
+          coinBalance: referredCode ? REFERRAL_JOINER_COINS : 0,
         })
         .returning();
       const user = inserted[0];
@@ -1164,14 +1663,28 @@ export const Actions = {
         ownerUserId: user.id,
         active: 1,
       });
+      if (referredCode) {
+        await db.insert(schema.coinTransactions).values({
+          userId: user.id,
+          kind: "bonus_referral",
+          amount: REFERRAL_JOINER_COINS,
+          description: `Bonus referral: daftar pakai kode referral ${referredCode}`,
+        });
+      }
       if (referredBy) {
         const refRows = await db.select().from(schema.users).where(eq(schema.users.id, referredBy)).limit(1);
         const refUser = refRows[0];
         if (refUser) {
           await db
             .update(schema.users)
-            .set({ points: refUser.points + 250 })
+            .set({ coinBalance: refUser.coinBalance + REFERRAL_OWNER_COINS })
             .where(eq(schema.users.id, referredBy));
+          await db.insert(schema.coinTransactions).values({
+            userId: referredBy,
+            kind: "bonus_referral",
+            amount: REFERRAL_OWNER_COINS,
+            description: `Bonus referral: ${user.name} mendaftar pakai kodemu`,
+          });
         }
       }
       const token = await startSession(db, user.id);
@@ -1225,12 +1738,20 @@ export const Actions = {
       memberCount: z.number(),
       mentorCount: z.number(),
       postCount: z.number(),
+      // Pengingat ulang tahun untuk Beranda admin (0/kosong untuk non-admin).
+      birthdayTodayCount: z.number(),
+      birthdayTodayNames: z.array(z.string()),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       await seedCatalog(db);
       const user = await userFromToken(db, args.token);
-      const allUsers = await db.select({ role: schema.users.role }).from(schema.users);
+      // Ucapan ulang tahun otomatis juga terpicu saat member membuka aplikasi,
+      // jadi tetap terkirim di hari H walau jadwal pagi terlewat.
+      if (user) await dispatchBirthdayGreetings(db);
+      const allUsers = (await db.select().from(schema.users)).filter(
+        (u) => u.email !== KEI_TEAM_EMAIL,
+      );
       const allPosts = await db.select({ id: schema.posts.id }).from(schema.posts);
       let streakDays = 0;
       let lessonsDone = 0;
@@ -1260,6 +1781,10 @@ export const Actions = {
           .where(eq(schema.messages.recipientId, user.id));
         unreadMessages = unread.filter((m) => !m.readAt).length;
       }
+      const birthdayToday =
+        user?.role === "admin"
+          ? collectBirthdays(allUsers, new Set()).today
+          : [];
       return {
         user: user ? pubUser(user) : null,
         streakDays,
@@ -1269,29 +1794,37 @@ export const Actions = {
         memberCount: allUsers.length,
         mentorCount: allUsers.filter((u) => u.role === "mentor" || u.role === "admin").length,
         postCount: allPosts.length,
+        birthdayTodayCount: birthdayToday.length,
+        birthdayTodayNames: birthdayToday.map((b) => b.name),
       };
     },
   }),
 
   updateProfile: defineAction({
-    description: "Memperbarui nama, headline, dan kota pada profil pengguna.",
+    description:
+      "Memperbarui nama, headline, kota, dan tanggal lahir pada profil pengguna; tanggal lahir dipakai untuk ucapan ulang tahun otomatis.",
     request: z.object({
       token: tokenField,
       name: z.string().trim().min(2, "Nama minimal 2 karakter.").max(80),
       headline: z.string().trim().max(120).default(""),
       city: z.string().trim().max(60).default(""),
+      birthDate: z.string().trim().max(10).default(""),
     }),
     response: z.object({ user: userShape }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(db, args.token);
+      const birthDate = parseBirthDate(args.birthDate);
       const updated = await db
         .update(schema.users)
-        .set({ name: args.name, headline: args.headline, city: args.city })
+        .set({ name: args.name, headline: args.headline, city: args.city, birthDate })
         .where(eq(schema.users.id, user.id))
         .returning();
       const row = updated[0];
       if (!row) throw new Error("Profil gagal diperbarui.");
+      // Baru mengisi tanggal lahir dan ternyata hari ini ulang tahunnya:
+      // ucapan otomatis langsung terkirim hari ini juga.
+      await dispatchBirthdayGreetings(db);
       ctx.invalidateQueries();
       return { user: pubUser(row) };
     },
@@ -1611,6 +2144,7 @@ export const Actions = {
         z.object({
           id: z.number(),
           authorName: z.string(),
+          authorVerified: z.boolean(),
           authorRole: z.string(),
           authorId: z.number(),
           body: z.string(),
@@ -1621,6 +2155,7 @@ export const Actions = {
             z.object({
               id: z.number(),
               authorName: z.string(),
+              authorVerified: z.boolean(),
               body: z.string(),
               createdAt: z.string(),
             }),
@@ -1665,6 +2200,7 @@ export const Actions = {
         posts: postRows.map((p) => ({
           id: p.id,
           authorName: authorById.get(p.userId)?.name ?? "Member KEI",
+          authorVerified: authorById.get(p.userId)?.verified === 1,
           authorRole: authorById.get(p.userId)?.role ?? "member",
           authorId: p.userId,
           body: p.body,
@@ -1676,6 +2212,7 @@ export const Actions = {
             .map((c) => ({
               id: c.id,
               authorName: authorById.get(c.userId)?.name ?? "Member KEI",
+              authorVerified: authorById.get(c.userId)?.verified === 1,
               body: c.body,
               createdAt: c.createdAt.toISOString(),
             })),
@@ -1773,6 +2310,7 @@ export const Actions = {
         z.object({
           id: z.number(),
           name: z.string(),
+          verified: z.boolean(),
           role: z.string(),
           headline: z.string(),
           city: z.string(),
@@ -1805,6 +2343,7 @@ export const Actions = {
           return {
             id: o.id,
             name: o.name,
+            verified: o.verified === 1,
             role: o.role,
             headline: o.headline,
             city: o.city,
@@ -2479,11 +3018,12 @@ export const Actions = {
   }),
 
   referral: defineAction({
-    description: "Kode referral pengguna, daftar teman yang bergabung lewat kode itu, dan points-nya.",
+    description: "Kode referral pengguna, daftar teman yang bergabung lewat kode itu, saldo koin, dan points-nya.",
     request: z.object({ token: tokenField }),
     response: z.object({
       code: z.string(),
       points: z.number(),
+      coinBalance: z.number(),
       referred: z.array(z.object({ name: z.string(), joinedAt: z.string() })),
     }),
     async handler(ctx, args) {
@@ -2498,6 +3038,7 @@ export const Actions = {
       return {
         code: user.referralCode,
         points: user.points,
+        coinBalance: user.coinBalance,
         referred: referred.map((r) => ({ name: r.name, joinedAt: r.createdAt.toISOString() })),
       };
     },
@@ -2591,7 +3132,7 @@ export const Actions = {
     request: z.object({
       token: tokenField,
       feedbackId: z.number().int().positive(),
-      status: z.enum(["Baru", "Ditinjau", "Selesai"]),
+      status: z.enum(["Baru", "Ditinjau", "Dibalas", "Selesai"]),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -2615,6 +3156,7 @@ export const Actions = {
         z.object({
           id: z.number(),
           name: z.string(),
+          verified: z.boolean(),
           headline: z.string(),
           city: z.string(),
           role: z.string(),
@@ -2651,11 +3193,13 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await ensureExampleMentors(db);
       const user = await userFromToken(db, args.token);
-      const mentorRows = await db
-        .select()
-        .from(schema.users)
-        .where(or(eq(schema.users.role, "mentor"), eq(schema.users.role, "admin")))
-        .orderBy(asc(schema.users.name));
+      const mentorRows = (
+        await db
+          .select()
+          .from(schema.users)
+          .where(or(eq(schema.users.role, "mentor"), eq(schema.users.role, "admin")))
+          .orderBy(asc(schema.users.name))
+      ).filter((u) => u.email !== KEI_TEAM_EMAIL);
       const allRequests = await db
         .select()
         .from(schema.mentorRequests)
@@ -2674,6 +3218,7 @@ export const Actions = {
         mentors: mentorRows.map((m) => ({
           id: m.id,
           name: m.name,
+          verified: m.verified === 1,
           headline: m.headline,
           city: m.city,
           role: m.role,
@@ -3172,6 +3717,7 @@ export const Actions = {
         z.object({
           id: z.number(),
           name: z.string(),
+          verified: z.boolean(),
           email: z.string(),
           role: z.string(),
           points: z.number(),
@@ -3205,9 +3751,12 @@ export const Actions = {
       return {
         swot: STRATEGY.swot,
         tows: STRATEGY.tows,
-        users: userRows.map((u) => ({
+        users: userRows
+          .filter((u) => u.email !== KEI_TEAM_EMAIL)
+          .map((u) => ({
           id: u.id,
           name: u.name,
+          verified: u.verified === 1,
           email: u.email,
           role: u.role,
           points: u.points,
@@ -3444,6 +3993,8 @@ export const Actions = {
           buyerEmail: z.string(),
           courseId: z.number(),
           courseTitle: z.string(),
+          itemKind: z.string(),
+          paymentLabel: z.string(),
           amount: z.number(),
           discount: z.number(),
           voucherCode: z.string(),
@@ -3460,7 +4011,9 @@ export const Actions = {
           role: z.string(),
           headline: z.string(),
           city: z.string(),
+          birthDate: z.string().nullable(),
           referralCode: z.string(),
+          verified: z.boolean(),
           referredByName: z.string(),
           referredCode: z.string(),
           points: z.number(),
@@ -3555,6 +4108,25 @@ export const Actions = {
           createdAt: z.string(),
         }),
       ),
+      birthdays: z.object({
+        today: z.array(birthdayEntryShape),
+        week: z.array(birthdayEntryShape),
+        month: z.array(birthdayEntryShape),
+        greetings: z.array(
+          z.object({
+            id: z.number(),
+            recipientName: z.string(),
+            recipientEmail: z.string(),
+            greetingYear: z.number(),
+            message: z.string(),
+            status: z.string(),
+            sentAt: z.string(),
+          }),
+        ),
+        template: z.string(),
+        withBirthDateCount: z.number(),
+        withoutBirthDateCount: z.number(),
+      }),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -3562,6 +4134,10 @@ export const Actions = {
       await seedCatalog(db);
       await ensureExampleMentors(db);
       await ensureReferralCodes(db);
+      await ensureMerchandise(db);
+      // Pastikan ucapan ulang tahun hari ini sudah terkirim sebelum daftar
+      // dan riwayat pengiriman ditampilkan ke admin.
+      await dispatchBirthdayGreetings(db);
       const userRows = await db.select().from(schema.users).orderBy(asc(schema.users.id));
       const courseRows = await db.select().from(schema.courses).orderBy(asc(schema.courses.sort));
       const lessonRows = await db.select().from(schema.lessons);
@@ -3571,6 +4147,11 @@ export const Actions = {
         .select()
         .from(schema.orders)
         .orderBy(desc(schema.orders.id))
+        .limit(1000);
+      const merchOrderRows = await db
+        .select()
+        .from(schema.merchOrders)
+        .orderBy(desc(schema.merchOrders.id))
         .limit(1000);
       const feedbackRows = await db
         .select()
@@ -3627,13 +4208,15 @@ export const Actions = {
         };
       });
 
-      return {
-        orders: orderRows.map((o) => ({
+      const salesOrders = [
+        ...orderRows.map((o) => ({
           id: o.id,
           buyerName: userById.get(o.userId)?.name ?? "Member KEI",
           buyerEmail: userById.get(o.userId)?.email ?? "",
           courseId: o.courseId,
           courseTitle: courseById.get(o.courseId)?.title ?? "Course terhapus",
+          itemKind: "course",
+          paymentLabel: "Transfer manual",
           amount: o.amount,
           discount: o.discount,
           voucherCode: o.voucherCode,
@@ -3641,8 +4224,46 @@ export const Actions = {
           createdAt: o.createdAt.toISOString(),
           paidAt: o.paidAt ? o.paidAt.toISOString() : null,
         })),
-        members: userRows.map((u) => {
-          const paid = orderRows.filter((o) => o.userId === u.id && o.status === "lunas");
+        ...merchOrderRows.map((o) => ({
+          id: o.id,
+          buyerName: userById.get(o.userId)?.name ?? "Member KEI",
+          buyerEmail: userById.get(o.userId)?.email ?? "",
+          courseId: 0,
+          courseTitle: o.itemName,
+          itemKind: "merchandise",
+          paymentLabel:
+            o.paymentMethod === "koin"
+              ? `Koin (${o.coinAmount.toLocaleString("id-ID")} koin)`
+              : "Transfer manual",
+          amount: o.amount,
+          discount: 0,
+          voucherCode: "",
+          status: o.status,
+          createdAt: o.createdAt.toISOString(),
+          paidAt: o.paidAt ? o.paidAt.toISOString() : null,
+        })),
+      ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      const greetingRows = await db
+        .select()
+        .from(schema.birthdayGreetings)
+        .orderBy(desc(schema.birthdayGreetings.id))
+        .limit(500);
+      const greetedThisYear = new Set(
+        greetingRows
+          .filter((g) => g.greetingYear === jakartaToday().year)
+          .map((g) => g.userId),
+      );
+      const birthdayLists = collectBirthdays(userRows, greetedThisYear);
+      const realUsers = userRows.filter((u) => u.email !== KEI_TEAM_EMAIL);
+
+      return {
+        orders: salesOrders,
+        members: realUsers.map((u) => {
+          const paid = [
+            ...orderRows.filter((o) => o.userId === u.id && o.status === "lunas"),
+            ...merchOrderRows.filter((o) => o.userId === u.id && o.status === "lunas"),
+          ];
           return {
             id: u.id,
             name: u.name,
@@ -3650,7 +4271,9 @@ export const Actions = {
             role: u.role,
             headline: u.headline,
             city: u.city,
+            birthDate: u.birthDate,
             referralCode: u.referralCode,
+            verified: u.verified === 1,
             referredByName: u.referredBy ? (userById.get(u.referredBy)?.name ?? "") : "",
             referredCode: u.referredCode,
             points: u.points,
@@ -3691,7 +4314,7 @@ export const Actions = {
           description: s.description,
           registeredCount: liveRegs.filter((r) => r.sessionId === s.id).length,
         })),
-        mentors: userRows
+        mentors: realUsers
           .filter((u) => u.role === "mentor" || u.role === "admin")
           .map((u) => ({
             id: u.id,
@@ -3734,6 +4357,23 @@ export const Actions = {
           ).length,
           createdAt: c.createdAt.toISOString(),
         })),
+        birthdays: {
+          today: birthdayLists.today,
+          week: birthdayLists.week,
+          month: birthdayLists.month,
+          greetings: greetingRows.map((g) => ({
+            id: g.id,
+            recipientName: userById.get(g.userId)?.name ?? "Member KEI",
+            recipientEmail: userById.get(g.userId)?.email ?? "",
+            greetingYear: g.greetingYear,
+            message: g.message,
+            status: g.status,
+            sentAt: g.sentAt.toISOString(),
+          })),
+          template: await getBirthdayTemplate(db),
+          withBirthDateCount: realUsers.filter((u) => u.birthDate).length,
+          withoutBirthDateCount: realUsers.filter((u) => !u.birthDate).length,
+        },
       };
     },
   }),
@@ -4093,4 +4733,843 @@ export const Actions = {
       return { message: `Kode referral ${row.code} dihapus.` };
     },
   }),
+  homeShowcase: defineAction({
+    description:
+      "Logo perusahaan partner dan testimoni terpilih untuk ditampilkan di Beranda; publik dan bisa dibaca siapa pun tanpa login, kosong bila belum ada yang ditambahkan/dipilih admin.",
+    request: z.object({ token: tokenField }),
+    response: z.object({
+      partners: z.array(
+        z.object({ id: z.number(), name: z.string(), logoUrl: z.string().nullable() }),
+      ),
+      testimonials: z.array(
+        z.object({
+          id: z.number(),
+          displayName: z.string(),
+          authorVerified: z.boolean(),
+          body: z.string(),
+          courseTitle: z.string().nullable(),
+          isExample: z.boolean(),
+          exampleKind: z.string(),
+          sourceLabel: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const partnerRows = await db
+        .select()
+        .from(schema.partnerCompanies)
+        .orderBy(asc(schema.partnerCompanies.sort), asc(schema.partnerCompanies.id));
+      const partners = await Promise.all(
+        partnerRows.map(async (p) => ({
+          id: p.id,
+          name: p.name,
+          logoUrl: p.logoBlobKey ? await ctx.blobs.getUrl(p.logoBlobKey) : null,
+        })),
+      );
+      const featuredRows = await db
+        .select()
+        .from(schema.testimonials)
+        .where(eq(schema.testimonials.featured, 1))
+        .orderBy(desc(schema.testimonials.id))
+        .limit(30);
+      const courseRows = await db.select().from(schema.courses);
+      const courseById = new Map(courseRows.map((c) => [c.id, c.title]));
+      const authorIds = [
+        ...new Set(featuredRows.map((t) => t.userId).filter((id) => id > 0)),
+      ];
+      const authors =
+        authorIds.length > 0
+          ? await db.select().from(schema.users).where(inArray(schema.users.id, authorIds))
+          : [];
+      const verifiedById = new Map(authors.map((a) => [a.id, a.verified === 1]));
+      return {
+        partners,
+        testimonials: featuredRows.map((t) => ({
+          id: t.id,
+          displayName: t.displayName,
+          authorVerified: verifiedById.get(t.userId) ?? false,
+          body: t.body,
+          courseTitle: t.courseId ? (courseById.get(t.courseId) ?? null) : null,
+          isExample: t.isExample === 1,
+          exampleKind: t.exampleKind,
+          sourceLabel: t.sourceLabel,
+          createdAt: t.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  submitTestimonial: defineAction({
+    description:
+      "Member yang sudah login mengirim testimoni (nama tampil, isi, course opsional); tampil di Beranda hanya setelah dipilih admin.",
+    request: z.object({
+      token: tokenField,
+      displayName: z.string().trim().min(1, "Isi nama tampil terlebih dahulu.").max(80),
+      body: z.string().trim().min(1, "Tulis testimonimu terlebih dahulu.").max(1000),
+      courseId: z.number().int().positive().nullable().default(null),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      if (args.courseId) {
+        const courseRows = await db
+          .select({ id: schema.courses.id })
+          .from(schema.courses)
+          .where(eq(schema.courses.id, args.courseId))
+          .limit(1);
+        if (courseRows.length === 0) throw new Error("Course tidak ditemukan.");
+      }
+      await db.insert(schema.testimonials).values({
+        userId: user.id,
+        displayName: args.displayName,
+        body: args.body,
+        courseId: args.courseId,
+        featured: 0,
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminShowcase: defineAction({
+    description:
+      "Admin: daftar perusahaan partner dan semua testimoni yang masuk untuk dikelola tampilannya di Beranda.",
+    request: z.object({ token: tokenField }),
+    response: z.object({
+      partners: z.array(
+        z.object({ id: z.number(), name: z.string(), logoUrl: z.string().nullable() }),
+      ),
+      testimonials: z.array(
+        z.object({
+          id: z.number(),
+          displayName: z.string(),
+          accountName: z.string(),
+          body: z.string(),
+          courseTitle: z.string().nullable(),
+          featured: z.boolean(),
+          isExample: z.boolean(),
+          exampleKind: z.string(),
+          sourceLabel: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const partnerRows = await db
+        .select()
+        .from(schema.partnerCompanies)
+        .orderBy(asc(schema.partnerCompanies.sort), asc(schema.partnerCompanies.id));
+      const partners = await Promise.all(
+        partnerRows.map(async (p) => ({
+          id: p.id,
+          name: p.name,
+          logoUrl: p.logoBlobKey ? await ctx.blobs.getUrl(p.logoBlobKey) : null,
+        })),
+      );
+      const rows = await db
+        .select()
+        .from(schema.testimonials)
+        .orderBy(desc(schema.testimonials.id))
+        .limit(200);
+      const authorIds = [...new Set(rows.map((r) => r.userId).filter((id) => id > 0))];
+      const authors =
+        authorIds.length > 0
+          ? await db.select().from(schema.users).where(inArray(schema.users.id, authorIds))
+          : [];
+      const byId = new Map(authors.map((a) => [a.id, a.name]));
+      const courseRows = await db.select().from(schema.courses);
+      const courseById = new Map(courseRows.map((c) => [c.id, c.title]));
+      return {
+        partners,
+        testimonials: rows.map((t) => ({
+          id: t.id,
+          displayName: t.displayName,
+          accountName:
+            t.isExample === 1 ? "Contoh dari KEI" : (byId.get(t.userId) ?? "Member KEI"),
+          body: t.body,
+          courseTitle: t.courseId ? (courseById.get(t.courseId) ?? null) : null,
+          featured: t.featured === 1,
+          isExample: t.isExample === 1,
+          exampleKind: t.exampleKind,
+          sourceLabel: t.sourceLabel,
+          createdAt: t.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  addPartnerCompany: defineAction({
+    description:
+      "Admin menambah perusahaan partner (nama dan logo gambar) untuk ditampilkan di bagian bawah Beranda.",
+    request: z.object({
+      token: tokenField,
+      name: z.string().trim().min(1, "Isi nama perusahaan terlebih dahulu.").max(120),
+      logo: z.object({
+        dataBase64: z.string().min(1, "Pilih berkas logo perusahaan terlebih dahulu.").max(3000000),
+        mimeType: z.string().max(60),
+      }),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      let logoBlobKey: string | null = null;
+      {
+        const extByMime: Record<string, string> = {
+          "image/png": "png",
+          "image/jpeg": "jpg",
+          "image/webp": "webp",
+          "image/gif": "gif",
+        };
+        const ext = extByMime[args.logo.mimeType];
+        if (!ext) {
+          throw new Error("Logo harus berupa gambar PNG, JPG, WebP, atau GIF.");
+        }
+        let bytes: Uint8Array;
+        try {
+          const binary = atob(args.logo.dataBase64);
+          bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        } catch {
+          throw new Error("Berkas logo tidak bisa dibaca. Coba pilih gambar lain.");
+        }
+        if (bytes.length === 0) throw new Error("Berkas logo kosong.");
+        logoBlobKey = `partner-logos/${randomHex(12)}.${ext}`;
+        await ctx.blobs.put(logoBlobKey, bytes, { contentType: args.logo.mimeType });
+      }
+      const existing = await db
+        .select({ id: schema.partnerCompanies.id })
+        .from(schema.partnerCompanies);
+      await db.insert(schema.partnerCompanies).values({
+        name: args.name,
+        logoBlobKey,
+        sort: existing.length,
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deletePartnerCompany: defineAction({
+    description: "Admin menghapus perusahaan partner dari daftar Beranda beserta berkas logonya.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.partnerCompanies)
+        .where(eq(schema.partnerCompanies.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Perusahaan partner tidak ditemukan.");
+      await db
+        .delete(schema.partnerCompanies)
+        .where(eq(schema.partnerCompanies.id, args.id));
+      if (row.logoBlobKey) {
+        try {
+          await ctx.blobs.delete(row.logoBlobKey);
+        } catch {
+          // Baris sudah terhapus; berkas yatim tidak menghalangi penghapusan.
+        }
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setTestimonialFeatured: defineAction({
+    description:
+      "Admin menandai atau membatalkan testimoni sebagai testimoni terpilih yang tampil di Beranda.",
+    request: z.object({
+      token: tokenField,
+      id: z.number().int().positive(),
+      featured: z.boolean(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select({ id: schema.testimonials.id })
+        .from(schema.testimonials)
+        .where(eq(schema.testimonials.id, args.id))
+        .limit(1);
+      if (rows.length === 0) throw new Error("Testimoni tidak ditemukan.");
+      await db
+        .update(schema.testimonials)
+        .set({ featured: args.featured ? 1 : 0 })
+        .where(eq(schema.testimonials.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteTestimonial: defineAction({
+    description: "Admin menghapus sebuah testimoni yang masuk.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await db.delete(schema.testimonials).where(eq(schema.testimonials.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  storeCatalog: defineAction({
+    description:
+      "Katalog Store KEI: merchandise beserta harga Rp, harga koin, dan stok, paket top up koin, serta pesanan merchandise pengguna.",
+    request: z.object({ token: tokenField }),
+    response: z.object({
+      items: z.array(
+        z.object({
+          id: z.number(),
+          slug: z.string(),
+          name: z.string(),
+          description: z.string(),
+          price: z.number(),
+          coinPrice: z.number(),
+          stock: z.number(),
+          coverUrl: z.string().nullable(),
+        }),
+      ),
+      packages: z.array(
+        z.object({ id: z.number(), coins: z.number(), price: z.number(), active: z.boolean() }),
+      ),
+      coinBalance: z.number().nullable(),
+      myOrders: z.array(
+        z.object({
+          id: z.number(),
+          itemName: z.string(),
+          amount: z.number(),
+          coinAmount: z.number(),
+          paymentMethod: z.string(),
+          status: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await ensureMerchandise(db);
+      await ensureCoinPackages(db);
+      const user = await userFromToken(db, args.token);
+      const itemRows = await db
+        .select()
+        .from(schema.merchandise)
+        .where(eq(schema.merchandise.active, 1))
+        .orderBy(asc(schema.merchandise.sort), asc(schema.merchandise.id));
+      const items = await Promise.all(
+        itemRows.map(async (item) => ({
+          id: item.id,
+          slug: item.slug,
+          name: item.name,
+          description: item.description,
+          price: item.price,
+          coinPrice: item.coinPrice,
+          stock: item.stock,
+          coverUrl: item.coverBlobKey ? await ctx.blobs.getUrl(item.coverBlobKey) : null,
+        })),
+      );
+      const packageRows = await db
+        .select()
+        .from(schema.coinPackages)
+        .orderBy(asc(schema.coinPackages.sort), asc(schema.coinPackages.id));
+      const orderRows = user
+        ? await db
+            .select()
+            .from(schema.merchOrders)
+            .where(eq(schema.merchOrders.userId, user.id))
+            .orderBy(desc(schema.merchOrders.id))
+            .limit(20)
+        : [];
+      return {
+        items,
+        packages: packageRows.map((pkg) => ({
+          id: pkg.id,
+          coins: pkg.coins,
+          price: pkg.price,
+          active: pkg.active === 1,
+        })),
+        coinBalance: user ? user.coinBalance : null,
+        myOrders: orderRows.map((o) => ({
+          id: o.id,
+          itemName: o.itemName,
+          amount: o.amount,
+          coinAmount: o.coinAmount,
+          paymentMethod: o.paymentMethod,
+          status: o.status,
+          createdAt: o.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  buyMerchandise: defineAction({
+    description:
+      "Checkout merchandise di Store: bayar dengan koin (saldo langsung terpotong, kurs 1 koin = Rp100) atau transfer bank manual; stok berkurang 1.",
+    request: z.object({
+      token: tokenField,
+      merchId: z.number().int().positive(),
+      paymentMethod: z.enum(["koin", "transfer"]),
+    }),
+    response: z.object({ message: z.string(), status: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      await ensureMerchandise(db);
+      const rows = await db
+        .select()
+        .from(schema.merchandise)
+        .where(eq(schema.merchandise.id, args.merchId))
+        .limit(1);
+      const item = rows[0];
+      if (!item || item.active !== 1) throw new Error("Merchandise tidak ditemukan.");
+      if (item.stock <= 0) {
+        throw new Error(`Stok ${item.name} habis. Nanti kami kabari kalau sudah restock, ya.`);
+      }
+      if (args.paymentMethod === "koin" && user.coinBalance < item.coinPrice) {
+        throw new Error(
+          `Saldo koin tidak cukup: ${item.name} butuh ${item.coinPrice.toLocaleString("id-ID")} koin, saldo kamu ${user.coinBalance.toLocaleString("id-ID")} koin. Klaim koin per jam atau top up koin di Store dulu, ya.`,
+        );
+      }
+      await db
+        .update(schema.merchandise)
+        .set({ stock: item.stock - 1 })
+        .where(eq(schema.merchandise.id, item.id));
+      if (args.paymentMethod === "koin") {
+        await db
+          .update(schema.users)
+          .set({ coinBalance: user.coinBalance - item.coinPrice })
+          .where(eq(schema.users.id, user.id));
+        await db.insert(schema.coinTransactions).values({
+          userId: user.id,
+          kind: "beli_merchandise",
+          amount: -item.coinPrice,
+          description: `Beli ${item.name} dengan koin`,
+        });
+        await db.insert(schema.merchOrders).values({
+          userId: user.id,
+          merchId: item.id,
+          itemName: item.name,
+          amount: item.price,
+          coinAmount: item.coinPrice,
+          paymentMethod: "koin",
+          status: "lunas",
+          paidAt: new Date(),
+        });
+        ctx.invalidateQueries();
+        return {
+          message: `${item.name} berhasil dibeli dengan ${item.coinPrice.toLocaleString("id-ID")} koin. Terima kasih!`,
+          status: "lunas",
+        };
+      }
+      await db.insert(schema.merchOrders).values({
+        userId: user.id,
+        merchId: item.id,
+        itemName: item.name,
+        amount: item.price,
+        coinAmount: 0,
+        paymentMethod: "transfer",
+        status: "menunggu_pembayaran",
+      });
+      ctx.invalidateQueries();
+      return {
+        message: `Pesanan ${item.name} dibuat. Transfer manual ke KEI, lalu tekan "Saya Sudah Membayar".`,
+        status: "menunggu_pembayaran",
+      };
+    },
+  }),
+
+  confirmMerchPayment: defineAction({
+    description:
+      "Mengonfirmasi pembayaran manual transfer sebuah pesanan merchandise dan menandainya lunas.",
+    request: z.object({ token: tokenField, orderId: z.number().int().positive() }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.merchOrders)
+        .where(
+          and(eq(schema.merchOrders.id, args.orderId), eq(schema.merchOrders.userId, user.id)),
+        )
+        .limit(1);
+      const order = rows[0];
+      if (!order) throw new Error("Pesanan merchandise tidak ditemukan.");
+      if (order.status === "lunas") {
+        return { message: `Pesanan ${order.itemName} sudah lunas.` };
+      }
+      await db
+        .update(schema.merchOrders)
+        .set({ status: "lunas", paidAt: new Date() })
+        .where(eq(schema.merchOrders.id, order.id));
+      ctx.invalidateQueries();
+      return {
+        message: `Pembayaran ${order.itemName} terkonfirmasi. Pesananmu kami proses, terima kasih!`,
+      };
+    },
+  }),
+
+  adminMerchandise: defineAction({
+    description:
+      "Admin: daftar stok merchandise (harga Rp dan koin, stok, status) beserta pesanan merchandise terbaru.",
+    request: z.object({ token: tokenField }),
+    response: z.object({
+      items: z.array(
+        z.object({
+          id: z.number(),
+          slug: z.string(),
+          name: z.string(),
+          description: z.string(),
+          price: z.number(),
+          coinPrice: z.number(),
+          stock: z.number(),
+          active: z.boolean(),
+          coverUrl: z.string().nullable(),
+        }),
+      ),
+      orders: z.array(
+        z.object({
+          id: z.number(),
+          buyerName: z.string(),
+          itemName: z.string(),
+          amount: z.number(),
+          coinAmount: z.number(),
+          paymentMethod: z.string(),
+          status: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await ensureMerchandise(db);
+      const itemRows = await db
+        .select()
+        .from(schema.merchandise)
+        .orderBy(asc(schema.merchandise.sort), asc(schema.merchandise.id));
+      const items = await Promise.all(
+        itemRows.map(async (item) => ({
+          id: item.id,
+          slug: item.slug,
+          name: item.name,
+          description: item.description,
+          price: item.price,
+          coinPrice: item.coinPrice,
+          stock: item.stock,
+          active: item.active === 1,
+          coverUrl: item.coverBlobKey ? await ctx.blobs.getUrl(item.coverBlobKey) : null,
+        })),
+      );
+      const orderRows = await db
+        .select()
+        .from(schema.merchOrders)
+        .orderBy(desc(schema.merchOrders.id))
+        .limit(100);
+      const buyerIds = [...new Set(orderRows.map((o) => o.userId))];
+      const buyers =
+        buyerIds.length > 0
+          ? await db.select().from(schema.users).where(inArray(schema.users.id, buyerIds))
+          : [];
+      const byId = new Map(buyers.map((b) => [b.id, b.name]));
+      return {
+        items,
+        orders: orderRows.map((o) => ({
+          id: o.id,
+          buyerName: byId.get(o.userId) ?? "Member KEI",
+          itemName: o.itemName,
+          amount: o.amount,
+          coinAmount: o.coinAmount,
+          paymentMethod: o.paymentMethod,
+          status: o.status,
+          createdAt: o.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  saveMerchandise: defineAction({
+    description:
+      "Admin menambah atau mengubah merchandise Store (nama, deskripsi, harga Rp, harga koin, stok, status aktif, cover).",
+    request: z.object({
+      token: tokenField,
+      id: z.number().int().positive().nullable().default(null),
+      name: z.string().trim().min(1, "Isi nama merchandise terlebih dahulu.").max(120),
+      description: z.string().trim().max(500).default(""),
+      price: z.number().int().min(0).max(100000000),
+      coinPrice: z.number().int().min(0).max(1000000),
+      stock: z.number().int().min(0).max(100000),
+      active: z.boolean().default(true),
+      cover: imageUploadField.nullable().default(null),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await ensureMerchandise(db);
+      let coverBlobKey: string | null | undefined;
+      if (args.cover) {
+        coverBlobKey = await storeImageUpload(ctx, "merch-covers", args.cover);
+      }
+      if (args.id) {
+        const rows = await db
+          .select()
+          .from(schema.merchandise)
+          .where(eq(schema.merchandise.id, args.id))
+          .limit(1);
+        const existing = rows[0];
+        if (!existing) throw new Error("Merchandise tidak ditemukan.");
+        await db
+          .update(schema.merchandise)
+          .set({
+            name: args.name,
+            description: args.description,
+            price: args.price,
+            coinPrice: args.coinPrice,
+            stock: args.stock,
+            active: args.active ? 1 : 0,
+            ...(coverBlobKey !== undefined ? { coverBlobKey } : {}),
+          })
+          .where(eq(schema.merchandise.id, args.id));
+        if (coverBlobKey && existing.coverBlobKey) {
+          try {
+            await ctx.blobs.delete(existing.coverBlobKey);
+          } catch {
+            // Cover lama yatim tidak menghalangi penyimpanan.
+          }
+        }
+      } else {
+        const base =
+          args.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 60) || "merchandise";
+        let slug = base;
+        for (let i = 0; i < 5; i++) {
+          const clash = await db
+            .select({ id: schema.merchandise.id })
+            .from(schema.merchandise)
+            .where(eq(schema.merchandise.slug, slug))
+            .limit(1);
+          if (clash.length === 0) break;
+          slug = `${base}-${randomHex(2)}`;
+        }
+        const all = await db.select({ id: schema.merchandise.id }).from(schema.merchandise);
+        await db.insert(schema.merchandise).values({
+          slug,
+          name: args.name,
+          description: args.description,
+          price: args.price,
+          coinPrice: args.coinPrice,
+          stock: args.stock,
+          active: args.active ? 1 : 0,
+          coverBlobKey: coverBlobKey ?? null,
+          sort: all.length,
+        });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setMerchStock: defineAction({
+    description:
+      "Admin mengubah jumlah stok sebuah merchandise (tambah, kurangi, atau tandai habis dengan stok 0).",
+    request: z.object({
+      token: tokenField,
+      id: z.number().int().positive(),
+      stock: z.number().int().min(0).max(100000),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select({ id: schema.merchandise.id })
+        .from(schema.merchandise)
+        .where(eq(schema.merchandise.id, args.id))
+        .limit(1);
+      if (rows.length === 0) throw new Error("Merchandise tidak ditemukan.");
+      await db
+        .update(schema.merchandise)
+        .set({ stock: args.stock })
+        .where(eq(schema.merchandise.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteMerchandise: defineAction({
+    description: "Admin menghapus merchandise dari Store beserta berkas cover-nya.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.merchandise)
+        .where(eq(schema.merchandise.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Merchandise tidak ditemukan.");
+      await db.delete(schema.merchandise).where(eq(schema.merchandise.id, args.id));
+      if (row.coverBlobKey) {
+        try {
+          await ctx.blobs.delete(row.coverBlobKey);
+        } catch {
+          // Baris sudah terhapus; berkas yatim tidak menghalangi penghapusan.
+        }
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  replyFeedback: defineAction({
+    description:
+      "Admin membalas feedback member; balasan terkirim sebagai pesan chat dari admin ke pengirim feedback dan status feedback menjadi Dibalas.",
+    request: z.object({
+      token: tokenField,
+      feedbackId: z.number().int().positive(),
+      body: z.string().trim().min(1, "Tulis balasan terlebih dahulu.").max(2000),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const admin = await requireAdmin(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.feedback)
+        .where(eq(schema.feedback.id, args.feedbackId))
+        .limit(1);
+      const item = rows[0];
+      if (!item) throw new Error("Feedback tidak ditemukan.");
+      let courseTitle = "";
+      if (item.courseId) {
+        const courseRows = await db
+          .select({ title: schema.courses.title })
+          .from(schema.courses)
+          .where(eq(schema.courses.id, item.courseId))
+          .limit(1);
+        courseTitle = courseRows[0]?.title ?? "";
+      }
+      const excerpt =
+        item.body.length > 280 ? `${item.body.slice(0, 280)}…` : item.body;
+      const context = courseTitle
+        ? `Balasan untuk feedback kamu (${item.category} · ${courseTitle}):`
+        : `Balasan untuk feedback kamu (${item.category}):`;
+      await db.insert(schema.messages).values({
+        senderId: admin.id,
+        recipientId: item.userId,
+        body: `${context}\n"${excerpt}"\n\n${args.body}`,
+        kind: "text",
+      });
+      await db
+        .update(schema.feedback)
+        .set({ status: "Dibalas" })
+        .where(eq(schema.feedback.id, item.id));
+      ctx.invalidateQueries();
+      return {
+        message:
+          "Balasan terkirim ke chat pengirim feedback. Percakapan bisa dilanjutkan di halaman Pesan.",
+      };
+    },
+  }),
+
+  setUserVerified: defineAction({
+    description:
+      "Admin memberikan atau mencabut centang verifikasi biru pada akun seorang anggota.",
+    request: z.object({
+      token: tokenField,
+      userId: z.number().int().positive(),
+      verified: z.boolean(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      if (rows.length === 0) throw new Error("Anggota tidak ditemukan.");
+      await db
+        .update(schema.users)
+        .set({ verified: args.verified ? 1 : 0 })
+        .where(eq(schema.users.id, args.userId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  sendBirthdayGreetings: defineAction({
+    description:
+      "Memeriksa member yang berulang tahun hari ini (WIB) dan mengirim ucapan selamat ulang tahun otomatis dari KEI Team ke halaman Pesan mereka, sekali per member per tahun. Dijalankan jadwal harian setiap pagi.",
+    request: z.object({}),
+    response: z.object({
+      sent: z.number(),
+      totalToday: z.number(),
+      date: z.string(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const result = await dispatchBirthdayGreetings(db);
+      if (result.sent > 0) ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
+  saveBirthdayTemplate: defineAction({
+    description:
+      "Admin mengubah template ucapan ulang tahun otomatis; gunakan {nama} untuk nama member dan {umur} untuk umur yang diraih.",
+    request: z.object({
+      token: tokenField,
+      template: z
+        .string()
+        .trim()
+        .min(10, "Template ucapan minimal 10 karakter.")
+        .max(1000),
+    }),
+    response: z.object({ template: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      if (!args.template.includes("{nama}"))
+        throw new Error(
+          "Template harus memuat {nama} supaya ucapan menyebut nama member yang berulang tahun.",
+        );
+      const existing = await db
+        .select()
+        .from(schema.appMeta)
+        .where(eq(schema.appMeta.key, BIRTHDAY_TEMPLATE_KEY))
+        .limit(1);
+      if (existing[0]) {
+        await db
+          .update(schema.appMeta)
+          .set({ value: args.template })
+          .where(eq(schema.appMeta.key, BIRTHDAY_TEMPLATE_KEY));
+      } else {
+        await db
+          .insert(schema.appMeta)
+          .values({ key: BIRTHDAY_TEMPLATE_KEY, value: args.template });
+      }
+      ctx.invalidateQueries();
+      return { template: args.template };
+    },
+  }),
+
 } satisfies ActionsModule;
