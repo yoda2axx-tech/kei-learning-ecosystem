@@ -275,3 +275,27 @@ table.plain th { background: #f2f7f3; }
   .calendar-chip { font-size: 9.5px; padding: 1px 4px; }
   .admin-tabs button { flex: 1 1 30%; font-size: 13px; padding: 9px 6px; }
 }
+
+/* ---------- learning: jalur level, paket, placement test ---------- */
+.section-head { margin: 34px 0 18px; }
+.section-head h2 { margin: 0 0 4px; font-size: 24px; }
+.section-head p { margin: 0; color: var(--dim); line-height: 1.55; max-width: 720px; }
+.placement-card {
+  margin-top: 22px; display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap;
+  border-color: #b8dfc3; background: linear-gradient(160deg, #ffffff, #f0fdf4);
+}
+.placement-icon {
+  width: 62px; height: 62px; border-radius: 18px; background: var(--mint);
+  color: var(--accent-dark); display: grid; place-items: center; flex: none;
+}
+.course.paket-card { display: grid; grid-template-columns: 340px 1fr; }
+.course.paket-card .cover { height: 100%; min-height: 240px; }
+.course.paket-card .body { padding: 24px; }
+.course.paket-card h3 { font-size: 24px; }
+a.btn { text-decoration: none; }
+@media (max-width: 760px) {
+  .course.paket-card { grid-template-columns: 1fr; }
+  .course.paket-card .cover { height: 168px; min-height: 0; }
+  .course.paket-card .body { padding: 18px; }
+  .placement-card { gap: 14px; }
+}

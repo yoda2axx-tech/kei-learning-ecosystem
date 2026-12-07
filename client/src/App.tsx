@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 Award, BarChart3, BookOpen, Building2, CalendarDays, Flame, Gift, GraduationCap, Heart, Home,
-Lock, LogOut, Menu, MessageCircle, MessagesSquare, Pencil, PlayCircle, Plus,
-RotateCcw, Search, Send, ShieldCheck, ShoppingCart, Sparkles, Ticket, Trash2,
+ClipboardCheck, Info, Lock, LogOut, Menu, MessageCircle, MessagesSquare, Pencil, PlayCircle, Plus,
+RotateCcw, Search, Send, Share2, ShieldCheck, ShoppingCart, Sparkles, Ticket, Trash2,
 Trophy, Users, Video, X,
 } from "lucide-react";
 import { api, type ApiResponse } from "./api";
@@ -17,6 +17,9 @@ import coverHrd from "./assets/course-hrd.webp";
 import coverPowerBi from "./assets/course-powerbi.png";
 import coverSql from "./assets/course-sql.jpg";
 import coverBundle from "./assets/course-bundle.jpg";
+import coverLevel3 from "./assets/course-level3-control.jpg";
+import coverLevel4 from "./assets/course-level4-dashboard.webp";
+import coverLevel5 from "./assets/course-level5-automation.webp";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -43,13 +46,29 @@ const roleLabel = (role: string) =>
   role === "admin" ? "Admin KEI" : role === "mentor" ? "Mentor" : "Member";
 
 const COURSE_COVERS: Record<string, { src: string; alt: string }> = {
-  "excel-fundamental": {
+  "level-1-fundamentals": {
     src: coverFundamental,
     alt: "Seseorang belajar spreadsheet di laptop",
   },
-  "excel-for-work": {
+  "level-2-analysis": {
     src: coverWork,
     alt: "Profesional bekerja dengan laporan spreadsheet di laptop",
+  },
+  "level-3-control": {
+    src: coverLevel3,
+    alt: "Seseorang mengisi template spreadsheet yang rapi di laptop",
+  },
+  "level-4-dashboard": {
+    src: coverLevel4,
+    alt: "Dashboard laporan eksekutif di layar laptop saat rapat",
+  },
+  "level-5-automation": {
+    src: coverLevel5,
+    alt: "Seseorang menulis kode otomasi di laptop",
+  },
+  "paket-level-1-4": {
+    src: coverBundle,
+    alt: "Para wisudawan melempar topi wisuda ke udara",
   },
   "excel-for-hrd": {
     src: coverHrd,
@@ -63,18 +82,16 @@ const COURSE_COVERS: Record<string, { src: string; alt: string }> = {
     src: coverSql,
     alt: "Kode query database SQL di layar laptop",
   },
-  "excel-career-bundle": {
-    src: coverBundle,
-    alt: "Para wisudawan melempar topi wisuda ke udara",
-  },
 };
 
 const LEVEL_COVERS: Record<string, { src: string; alt: string }> = {
-  BEGINNER: COURSE_COVERS["excel-fundamental"] ?? { src: coverFundamental, alt: "Belajar spreadsheet" },
-  INTERMEDIATE: COURSE_COVERS["excel-for-work"] ?? { src: coverWork, alt: "Bekerja dengan spreadsheet" },
-  PROFESSION: COURSE_COVERS["excel-for-hrd"] ?? { src: coverHrd, alt: "Tim profesional di kantor" },
-  DATA: COURSE_COVERS["power-bi"] ?? { src: coverPowerBi, alt: "Dashboard analitik" },
-  BUNDLE: COURSE_COVERS["excel-career-bundle"] ?? { src: coverBundle, alt: "Wisuda dan karier" },
+  "LEVEL 1 · FUNDAMENTALS": { src: coverFundamental, alt: "Belajar spreadsheet" },
+  "LEVEL 2 · ANALYSIS": { src: coverWork, alt: "Bekerja dengan spreadsheet" },
+  "LEVEL 3 · CONTROL": { src: coverLevel3, alt: "Mengisi template spreadsheet" },
+  "LEVEL 4 · DASHBOARD": { src: coverLevel4, alt: "Dashboard laporan eksekutif" },
+  "LEVEL 5 · AUTOMATION": { src: coverLevel5, alt: "Kode otomasi di laptop" },
+  TEMATIK: { src: coverHrd, alt: "Tim profesional di kantor" },
+  "PAKET KURSUS INTI": { src: coverBundle, alt: "Wisuda dan karier" },
 };
 
 function courseCover(course: { slug: string; level: string; title: string }) {
@@ -497,7 +514,7 @@ function HomePage({
   const pct = totalLessons > 0 ? Math.round((doneLessons / totalLessons) * 100) : 0;
 
   const features: Array<[Page, ReactNode, string, string]> = [
-    ["learning", <BookOpen size={18} />, "Learning Path", "Excel Fundamental → Basic → Intermediate → Advanced, plus tematik & profesi."],
+    ["learning", <BookOpen size={18} />, "Learning Path", "Jalur Level 1–5, Paket Level 1–4, tematik di Level 5, dan Placement Test gratis."],
     ["community", <Users size={18} />, "Community", "Diskusi, study group, sharing, mentoring, alumni dan networking daerah."],
     ["chat", <MessagesSquare size={18} />, "Pesan Langsung", "Kirim pesan antar member, mentor, dan team KEI."],
     ["live", <Video size={18} />, "Live Class", "Webinar, workshop dan live learning dengan mentor."],
@@ -548,7 +565,7 @@ function HomePage({
               <p style={{ color: "#b9cabf", fontSize: 13.5, marginBottom: 0 }}>
                 {myCourses.length > 0
                   ? `${doneLessons} dari ${totalLessons} materi selesai di ${myCourses.length} kursus.`
-                  : "Belum ada kursus yang kamu ambil. Yuk mulai dari Excel Fundamental."}
+                  : "Belum ada kursus yang kamu ambil. Yuk mulai dari Level 1 · Fundamentals, atau ikuti Placement Test gratis di Learning."}
               </p>
             </>
           ) : (
@@ -578,6 +595,293 @@ function HomePage({
   );
 }
 
+// ---------- kartu course & placement test ----------
+
+function CourseCard({
+  course, isAdmin, wide, onOpen, onEdit, onDelete,
+}: {
+  course: Course;
+  isAdmin: boolean;
+  wide?: boolean;
+  onOpen: (c: Course) => void;
+  onEdit: (c: Course) => void;
+  onDelete: (c: Course) => void;
+}) {
+  const cover = courseCover(course);
+  return (
+    <article className={`card course${wide ? " paket-card" : ""}`}>
+      <div className="cover">
+        <img src={cover.src} alt={cover.alt} loading="lazy" />
+        {course.enrolled && <span className="pill cover-badge">TERDAFTAR</span>}
+      </div>
+      <div className="body">
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <span className="pill">{course.level}</span>
+          {course.lessons.length > 0 && (
+            <span className="pill gray">{course.lessons.length} materi</span>
+          )}
+          {course.slug === "paket-level-1-4" && <span className="pill gray">4 level inti</span>}
+        </div>
+        <h3>{course.title}</h3>
+        <p className="sub" style={{ margin: "0 0 12px", fontSize: 14 }}>{course.tagline}</p>
+        {wide && <p className="sub" style={{ margin: "0 0 12px", fontSize: 14 }}>{course.description}</p>}
+        {course.enrolled && course.lessons.length > 0 && (
+          <>
+            <div className="progress">
+              <span style={{ width: `${Math.round((course.doneCount / course.lessons.length) * 100)}%` }} />
+            </div>
+            <small className="sub" style={{ margin: "6px 0 10px" }}>
+              {course.doneCount}/{course.lessons.length} materi selesai
+            </small>
+          </>
+        )}
+        <div style={{ marginTop: "auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <span className="price">
+            {course.slug === "paket-level-1-4" && course.price === 249000 && (
+              <s className="sub" style={{ fontSize: 14, fontWeight: 600, marginRight: 8 }}>
+                {rupiah(276000)}
+              </s>
+            )}
+            {course.price === null ? "Coming soon" : course.price === 0 ? "Gratis" : rupiah(course.price)}
+          </span>
+          <button type="button" className={`btn small ${course.enrolled ? "soft" : "primary"}`}
+            onClick={() => onOpen(course)} aria-label={`Lihat detail ${course.title}`}>
+            {course.enrolled ? "Lanjut Belajar" : course.price === null ? "Lihat Detail" : "Lihat & Daftar"}
+          </button>
+        </div>
+        {isAdmin && (
+          <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+            <button type="button" className="btn outline small"
+              onClick={() => onEdit(course)} aria-label={`Edit course ${course.title}`}>
+              <Pencil size={15} /> Edit
+            </button>
+            <button type="button" className="btn danger-soft small"
+              onClick={() => onDelete(course)} aria-label={`Hapus course ${course.title}`}>
+              <Trash2 size={15} /> Hapus
+            </button>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+type PlacementResult = ApiResponse<typeof api, "submitPlacement">;
+
+function PlacementCard({
+  token, user, openAuth, showToast, onOpenCourseSlug,
+}: {
+  token: string;
+  user: User | null;
+  openAuth: (t: "login" | "register") => void;
+  showToast: (m: string) => void;
+  onOpenCourseSlug: (slug: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [testOpen, setTestOpen] = useState(false);
+  const [answers, setAnswers] = useState<Array<number | null>>(Array(10).fill(null));
+  const [error, setError] = useState("");
+  const [lastResult, setLastResult] = useState<PlacementResult | null>(null);
+
+  const placement = useQuery({
+    queryKey: ["placement", token],
+    queryFn: () => api.getPlacement({ token }),
+    enabled: Boolean(user),
+  });
+  const shared = placement.data?.shared ?? false;
+  const stored = placement.data?.result ?? null;
+  const questions = placement.data?.questions ?? [];
+  const referralCode = placement.data?.referralCode ?? user?.referralCode ?? "";
+  const waText =
+    `Halo! Yuk belajar Excel bareng di KEI Learning Ecosystem — ada jalur Level 1–5, ` +
+    `course tematik, dan Placement Test gratis. Daftar pakai kode referral saya: ${referralCode}`;
+  const waHref = `https://wa.me/?text=${encodeURIComponent(waText)}`;
+
+  const markShared = useMutation({
+    mutationFn: () => api.markReferralShared({ token }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["placement", token] });
+      showToast("Terima kasih sudah membagikan! Placement Test gratis sekarang terbuka.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const submit = useMutation({
+    mutationFn: () =>
+      api.submitPlacement({ token, answers: answers.map((a) => a ?? 0) }),
+    onSuccess: (data) => {
+      setLastResult(data);
+      setTestOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["placement", token] });
+      showToast(`Placement Test selesai. Rekomendasi awalmu: ${data.recommendedTitle}.`);
+    },
+    onError: (e) => setError(errText(e)),
+  });
+
+  const answered = answers.filter((a) => a !== null).length;
+  const resultTitle = lastResult?.recommendedTitle ?? stored?.recommendedTitle;
+  const resultSlug = lastResult?.recommendedSlug ?? stored?.recommendedSlug;
+  const resultScore = lastResult?.score ?? stored?.score;
+
+  return (
+    <section className="card placement-card" aria-label="Placement Test gratis">
+      <div className="placement-icon" aria-hidden>
+        <ClipboardCheck size={30} />
+      </div>
+      <div style={{ flex: 1, minWidth: 240 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <h2 style={{ margin: 0, fontSize: 23 }}>Placement Test</h2>
+          <span className="pill">GRATIS • {rupiah(0)}</span>
+          {user && !shared && !placement.isPending && (
+            <span className="pill amber"><Lock size={12} style={{ verticalAlign: -2 }} /> TERKUNCI</span>
+          )}
+          {user && shared && <span className="pill">TERBUKA</span>}
+        </div>
+        <p className="sub" style={{ margin: "8px 0 0", maxWidth: 640 }}>
+          Belum tahu mulai dari level berapa? Jawab 10 soal pilihan ganda yang memetakan
+          kemampuanmu ke Level 1–5, lalu dapatkan rekomendasi level awal yang tersimpan di akunmu.
+        </p>
+
+        {!user ? (
+          <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <span className="sub" style={{ fontSize: 14 }}>Masuk dulu untuk membuka Placement Test gratis ini.</span>
+            <button type="button" className="btn primary small" onClick={() => openAuth("login")}>
+              Masuk
+            </button>
+            <button type="button" className="btn outline small" onClick={() => openAuth("register")}>
+              Daftar Akun
+            </button>
+          </div>
+        ) : placement.isPending ? (
+          <p className="sub" style={{ marginTop: 12 }}>Memuat status Placement Test…</p>
+        ) : !shared ? (
+          <div style={{ marginTop: 14 }}>
+            <p className="sub" style={{ margin: "0 0 10px", fontSize: 14 }}>
+              Tes ini gratis dan terbuka setelah kamu membagikan kode referral pribadimu
+              {" "}<b style={{ color: "var(--text)" }}>{referralCode}</b> ke WhatsApp.
+            </p>
+            <a
+              className="btn primary"
+              href={waHref}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => markShared.mutate()}
+              aria-label="Bagikan kode referral ke WhatsApp untuk membuka Placement Test"
+            >
+              <Share2 size={17} /> Bagikan Kode Referral ke WhatsApp
+            </a>
+            <p className="sub" style={{ fontSize: 12.5, margin: "8px 0 0" }}>
+              Setelah kamu mengetuk tombol bagikan, Placement Test langsung terbuka di akunmu.
+            </p>
+          </div>
+        ) : resultTitle && resultSlug ? (
+          <div style={{ marginTop: 14 }}>
+            <div className="form-ok" style={{ margin: 0 }}>
+              Rekomendasi level awalmu: <b>{resultTitle}</b>
+              {resultScore !== undefined && <> — skor {resultScore}%</>}
+              {stored && !lastResult && <> • {fmtDate(stored.updatedAt)}</>}
+            </div>
+            {lastResult && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                {lastResult.perLevel.map((pl) => (
+                  <span key={pl.level} className={`pill${pl.correct === pl.total ? "" : " gray"}`}>
+                    Level {pl.level}: {pl.correct}/{pl.total} benar
+                  </span>
+                ))}
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
+              <button type="button" className="btn primary small"
+                onClick={() => onOpenCourseSlug(resultSlug)}
+                aria-label={`Lihat course rekomendasi ${resultTitle}`}>
+                Lihat Course Rekomendasi
+              </button>
+              <button type="button" className="btn outline small"
+                onClick={() => { setAnswers(Array(10).fill(null)); setError(""); setTestOpen(true); }}>
+                Ulangi Placement Test
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <span className="sub" style={{ fontSize: 14 }}>
+              Kode referralmu sudah dibagikan, tesnya sudah terbuka. Semangat!
+            </span>
+            <button type="button" className="btn primary small"
+              onClick={() => { setAnswers(Array(10).fill(null)); setError(""); setTestOpen(true); }}>
+              Mulai Placement Test
+            </button>
+          </div>
+        )}
+      </div>
+
+      {testOpen && (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-label="Placement Test KEI">
+          <div className="modal-box">
+            <div className="modal-head">
+              <h2>Placement Test</h2>
+              <button type="button" className="close-btn" aria-label="Tutup Placement Test"
+                onClick={() => setTestOpen(false)}>
+                <X size={19} />
+              </button>
+            </div>
+            <p className="sub" style={{ marginTop: 0 }}>
+              10 soal dari Level 1 sampai Level 5. Jawab apa adanya, ya — hasilnya menentukan
+              rekomendasi level awalmu.
+            </p>
+            {questions.length === 0 ? (
+              <p className="sub">Memuat soal…</p>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (answered < questions.length) {
+                    setError(`Jawab semua soal dulu (${answered}/${questions.length} terjawab).`);
+                    return;
+                  }
+                  setError("");
+                  submit.mutate();
+                }}
+              >
+                {questions.map((q, qi) => (
+                  <fieldset key={qi} className="quiz-q" style={{ border: "1px solid var(--border)" }}>
+                    <legend className="q-text" style={{ float: "left", width: "100%" }}>
+                      {qi + 1}. {q.q}{" "}
+                      <span className="pill gray">Level {q.level}</span>
+                    </legend>
+                    <div style={{ clear: "both" }}>
+                      {q.options.map((opt, oi) => (
+                        <label key={oi} className="quiz-opt">
+                          <input
+                            type="radio"
+                            name={`placement-${qi}`}
+                            checked={answers[qi] === oi}
+                            onChange={() =>
+                              setAnswers((prev) => prev.map((a, i) => (i === qi ? oi : a)))
+                            }
+                          />
+                          <span>{opt}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                ))}
+                {error && <div className="form-error" role="alert">{error}</div>}
+                <button type="submit" className="btn primary" style={{ width: "100%" }}
+                  disabled={submit.isPending}>
+                  {submit.isPending
+                    ? "Menilai jawaban…"
+                    : `Lihat Rekomendasi Level (${answered}/${questions.length} terjawab)`}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 // ---------- learning ----------
 
 function LearningPage({
@@ -604,6 +908,12 @@ function LearningPage({
   }, [catalog.data, search]);
   const openCourse = (catalog.data?.courses ?? []).find((c) => c.id === openCourseId) ?? null;
   const pendingOrders = (catalog.data?.orders ?? []).filter((o) => o.status !== "lunas");
+  const jalur = courses.filter((c) => /^LEVEL [1-5]/.test(c.level));
+  const paket = courses.filter((c) => c.level === "PAKET KURSUS INTI");
+  const tematik = courses.filter((c) => c.level === "TEMATIK");
+  const lainnya = courses.filter(
+    (c) => !/^LEVEL [1-5]/.test(c.level) && c.level !== "PAKET KURSUS INTI" && c.level !== "TEMATIK",
+  );
 
   const confirm = useMutation({
     mutationFn: (orderId: number) => api.confirmPayment({ token, orderId }),
@@ -637,8 +947,11 @@ function LearningPage({
   return (
     <main className="page">
       <div className="eyebrow">Learning Center</div>
-      <h1 className="title">Temukan skill berikutnya.</h1>
-      <p className="sub">Kursus satuan, bundling, rekaman workshop dan program berbasis profesi.</p>
+      <h1 className="title">Jalur belajar Excel Level 1–5.</h1>
+      <p className="sub">
+        Level 1–4 kursus inti, Level 5 e-course lanjutan, plus course tematik/profesi di
+        Level 5. Belum tahu mulai dari mana? Ikuti Placement Test gratis di bawah ini.
+      </p>
 
       {isAdmin && (
         <div
@@ -687,6 +1000,18 @@ function LearningPage({
         </div>
       )}
 
+      <PlacementCard
+        token={token}
+        user={user}
+        openAuth={openAuth}
+        showToast={showToast}
+        onOpenCourseSlug={(slug) => {
+          const target = (catalog.data?.courses ?? []).find((c) => c.slug === slug);
+          if (target) setOpenCourseId(target.id);
+          else showToast("Course rekomendasi belum ditemukan di katalog.");
+        }}
+      />
+
       {catalog.isPending ? (
         <p className="sub" style={{ marginTop: 24 }}>Memuat katalog kursus…</p>
       ) : courses.length === 0 ? (
@@ -695,51 +1020,91 @@ function LearningPage({
           Coba kata kunci pencarian lain.
         </div>
       ) : (
-        <div className="grid">
-          {courses.map((c) => (
-            <article key={c.id} className="card course">
-              <div className="cover">
-                <img src={courseCover(c).src} alt={courseCover(c).alt} loading="lazy" />
-                {c.enrolled && <span className="pill cover-badge">TERDAFTAR</span>}
+        <>
+          {jalur.length > 0 && (
+            <section aria-label="Jalur belajar 5 level">
+              <div className="section-head">
+                <h2>Jalur Belajar 5 Level</h2>
+                <p>
+                  Level 1–4 adalah kursus inti, Level 5 adalah e-course lanjutan.
+                  Naik level bertahap dari data mentah sampai laporan otomatis.
+                </p>
               </div>
-              <div className="body">
-                <span className="pill" style={{ alignSelf: "flex-start" }}>{c.level}</span>
-                <h3>{c.title}</h3>
-                <p className="sub" style={{ margin: "0 0 12px", fontSize: 14 }}>{c.tagline}</p>
-                {c.enrolled && c.lessons.length > 0 && (
-                  <>
-                    <div className="progress">
-                      <span style={{ width: `${Math.round((c.doneCount / c.lessons.length) * 100)}%` }} />
-                    </div>
-                    <small className="sub" style={{ margin: "6px 0 10px" }}>
-                      {c.doneCount}/{c.lessons.length} materi selesai
-                    </small>
-                  </>
-                )}
-                <div style={{ marginTop: "auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                  <span className="price">{c.price === null ? "Coming soon" : rupiah(c.price)}</span>
-                  <button type="button" className={`btn small ${c.enrolled ? "soft" : "primary"}`}
-                    onClick={() => setOpenCourseId(c.id)} aria-label={`Lihat detail ${c.title}`}>
-                    {c.enrolled ? "Lanjut Belajar" : c.price === null ? "Lihat Detail" : "Lihat & Daftar"}
-                  </button>
-                </div>
-                {isAdmin && (
-                  <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                    <button type="button" className="btn outline small"
-                      onClick={() => setEditCourse(c)} aria-label={`Edit course ${c.title}`}>
-                      <Pencil size={15} /> Edit
-                    </button>
-                    <button type="button" className="btn danger-soft small"
-                      onClick={() => setDeleteTarget(c)} aria-label={`Hapus course ${c.title}`}>
-                      <Trash2 size={15} /> Hapus
-                    </button>
-                  </div>
-                )}
+              <div className="grid" style={{ marginTop: 0 }}>
+                {jalur.map((c) => (
+                  <CourseCard key={c.id} course={c} isAdmin={isAdmin}
+                    onOpen={(course) => setOpenCourseId(course.id)}
+                    onEdit={setEditCourse} onDelete={setDeleteTarget} />
+                ))}
               </div>
-            </article>
+            </section>
+          )}
+
+          {paket.map((c) => (
+            <section key={c.id} aria-label="Paket Level 1 sampai 4" style={{ marginTop: 26 }}>
+              <CourseCard course={c} isAdmin={isAdmin} wide
+                onOpen={(course) => setOpenCourseId(course.id)}
+                onEdit={setEditCourse} onDelete={setDeleteTarget} />
+            </section>
           ))}
-        </div>
+
+          {tematik.length > 0 && (
+            <section aria-label="Course tematik di Level 5">
+              <div className="section-head">
+                <h2>Tematik di Level 5</h2>
+                <p>
+                  Course tematik/profesi untuk pendalaman di Level 5, sesuai bidang kerja
+                  dan kebutuhan datamu.
+                </p>
+              </div>
+              <div className="grid" style={{ marginTop: 0 }}>
+                {tematik.map((c) => (
+                  <CourseCard key={c.id} course={c} isAdmin={isAdmin}
+                    onOpen={(course) => setOpenCourseId(course.id)}
+                    onEdit={setEditCourse} onDelete={setDeleteTarget} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {lainnya.length > 0 && (
+            <section aria-label="Kursus lainnya">
+              <div className="section-head">
+                <h2>Kursus Lainnya</h2>
+                <p>Course tambahan dari KEI Learning di luar jalur level dan tematik.</p>
+              </div>
+              <div className="grid" style={{ marginTop: 0 }}>
+                {lainnya.map((c) => (
+                  <CourseCard key={c.id} course={c} isAdmin={isAdmin}
+                    onOpen={(course) => setOpenCourseId(course.id)}
+                    onEdit={setEditCourse} onDelete={setDeleteTarget} />
+                ))}
+              </div>
+            </section>
+          )}
+        </>
       )}
+
+      <section className="card" style={{ marginTop: 30 }} aria-label="Syarat teknis belajar">
+        <b style={{ fontFamily: "Archivo, sans-serif", display: "flex", alignItems: "center", gap: 8, fontSize: 17 }}>
+          <Info size={19} aria-hidden /> Syarat Teknis
+        </b>
+        <ul className="sub" style={{ lineHeight: 1.65, paddingLeft: 20, margin: "10px 0 0", fontSize: 14.5 }}>
+          <li>
+            Gunakan <b style={{ color: "var(--text)" }}>Excel 365 atau 2021</b> — XLOOKUP di
+            Level 4 dan Dynamic Array di Level 5 membutuhkan versi ini (INDEX-MATCH bisa
+            menjadi alternatif).
+          </li>
+          <li>
+            Pengguna <b style={{ color: "var(--text)" }}>Mac</b> fiturnya lebih terbatas:
+            Power Query dan VBA tidak selengkap di Windows.
+          </li>
+          <li>
+            File Macro <b style={{ color: "var(--text)" }}>.xlsm</b> sering diblokir kantor,
+            jadi perhatikan kebijakan IT tempatmu bekerja.
+          </li>
+        </ul>
+      </section>
 
       {(catalog.data?.orders ?? []).length > 0 && (
         <>
@@ -827,7 +1192,7 @@ function LearningPage({
               </button>
             </div>
             <p className="sub">
-              Katalog Learning akan dikembalikan ke 6 kursus bawaan KEI. Editan pada kursus bawaan
+              Katalog Learning akan dikembalikan ke kurikulum bawaan KEI (Level 1–5, Paket Level 1–4, dan tematik). Editan pada kursus bawaan
               dipulihkan, dan kursus tambahan yang pernah ditambah admin akan dihapus.
             </p>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
@@ -846,7 +1211,15 @@ function LearningPage({
   );
 }
 
-const COURSE_LEVELS = ["BEGINNER", "INTERMEDIATE", "PROFESSION", "DATA", "BUNDLE"] as const;
+const COURSE_LEVELS = [
+  "LEVEL 1 · FUNDAMENTALS",
+  "LEVEL 2 · ANALYSIS",
+  "LEVEL 3 · CONTROL",
+  "LEVEL 4 · DASHBOARD",
+  "LEVEL 5 · AUTOMATION",
+  "TEMATIK",
+  "PAKET KURSUS INTI",
+] as const;
 type CourseLevel = (typeof COURSE_LEVELS)[number];
 
 function CourseFormModal({
@@ -860,7 +1233,7 @@ function CourseFormModal({
   const queryClient = useQueryClient();
   const [title, setTitle] = useState(course?.title ?? "");
   const [level, setLevel] = useState<CourseLevel>(
-    COURSE_LEVELS.includes(course?.level as CourseLevel) ? (course?.level as CourseLevel) : "BEGINNER",
+    COURSE_LEVELS.includes(course?.level as CourseLevel) ? (course?.level as CourseLevel) : "LEVEL 1 · FUNDAMENTALS",
   );
   const [tagline, setTagline] = useState(course?.tagline ?? "");
   const [description, setDescription] = useState(course?.description ?? "");
@@ -911,7 +1284,7 @@ function CourseFormModal({
         <form onSubmit={onSubmit}>
           <label className="flabel" htmlFor="course-title">Judul course</label>
           <input id="course-title" className="field" value={title} {...FIELDS.createCourse.title} required
-            onChange={(e) => setTitle(e.target.value)} placeholder="Mis. Excel Fundamental" />
+            onChange={(e) => setTitle(e.target.value)} placeholder="Mis. Excel Fundamentals & Data Cleaning" />
           <label className="flabel" htmlFor="course-level">Level</label>
           <select id="course-level" className="field" value={level}
             onChange={(e) => setLevel(e.target.value as CourseLevel)}>

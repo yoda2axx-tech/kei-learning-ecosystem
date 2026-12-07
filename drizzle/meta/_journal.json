@@ -29,6 +29,13 @@
       "when": 1796623789559,
       "tag": "0004_mentor_credential_points",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796624294412,
+      "tag": "0005_placement_test_dan_meta_kurikulum",
+      "breakpoints": true
     }
   ]
 }

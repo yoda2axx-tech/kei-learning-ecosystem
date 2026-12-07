@@ -95,10 +95,13 @@ async function startSession(db: Db, userId: number): Promise<string> {
   return token;
 }
 
-// ---------- seed katalog dari prototipe V4 (sekali, idempoten) ----------
+// ---------- kurikulum Excel 2027: jalur 5 level + paket + tematik di Level 5 ----------
+// Sumber: file Kurikulum_Excel_2027_Canva.pptx dari pengguna. Level 1–4 kursus
+// inti, Level 5 e-course lanjutan, tematik/profesi berada di bawah Level 5.
 
 const COURSE_SEED: Array<{
   slug: string;
+  legacySlug?: string;
   title: string;
   level: string;
   tagline: string;
@@ -107,50 +110,118 @@ const COURSE_SEED: Array<{
   lessons: string[];
 }> = [
   {
-    slug: "excel-fundamental",
-    title: "Excel Fundamental",
-    level: "BEGINNER",
-    tagline: "27 video • Practice • Assessment",
+    slug: "level-1-fundamentals",
+    legacySlug: "excel-fundamental",
+    title: "Excel Fundamentals & Data Cleaning",
+    level: "LEVEL 1 · FUNDAMENTALS",
+    tagline: "Data mentah jadi rapi • 10 materi • Kursus inti",
     description:
-      "Fondasi Excel dari nol: antarmuka, input data rapi, rumus dasar, format angka, dan tabel yang siap dipakai kerja.",
-    price: 35000,
+      "“Dari Nol Sampai Jago Merapikan Data Ribuan Baris Tanpa Pusing.” Target output: peserta menguasai navigasi, format sel, rumus dasar, dan mampu membersihkan data mentah jadi rapi.",
+    price: 49000,
     lessons: [
-      "Mengenal antarmuka & workbook Excel",
-      "Input data rapi: baris, kolom, dan tipe data",
-      "Rumus dasar: SUM, AVERAGE, MIN, MAX, COUNT",
-      "Referensi sel relatif dan absolut ($)",
-      "Format angka, mata uang, dan tanggal",
-      "Sort, filter, dan freeze panes",
-      "Membuat tabel laporan sederhana",
-      "Practice case + persiapan assessment Level 1",
+      "Tampilan antar muka Ms. Excel beserta pengaturannya",
+      "Menggunakan Format Cell",
+      "Mengoperasikan Aritmatika Dasar — Operator Hitung (Tambah, kurang, kali, bagi, pangkat, persen) dan Fungsi dasar (SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, ROUND, ROUNDUP, ROUNDDOWN)",
+      "Menggunakan Absolute Cell ($)",
+      "Mengatur Tata Letak Data (Freeze Panes, Hide & Group)",
+      "Menggunakan Filter & Sort",
+      "Menggunakan Paste Special",
+      "Merapikan & mengambil text dengan Formula Text I (LEFT, RIGHT, MID)",
+      "Formula Text II (TRIM, UPPER, LOWER, PROPER)",
+      "Text to Columns & Remove Duplicates",
     ],
   },
   {
-    slug: "excel-for-work",
-    title: "Excel for Work",
-    level: "INTERMEDIATE",
-    tagline: "Formula, data preparation & case",
+    slug: "level-2-analysis",
+    legacySlug: "excel-for-work",
+    title: "Data Analysis & Visualization",
+    level: "LEVEL 2 · ANALYSIS",
+    tagline: "Analisis dan grafik yang informatif • 8 materi • Kursus inti",
     description:
-      "Naik level untuk pekerjaan nyata: fungsi logika, lookup, membersihkan data, PivotTable, dan dashboard KPI.",
-    price: 75000,
+      "“Tampilkan Data Lebih Menarik & Otomatisasi Perhitungan.” Target output: peserta mampu menganalisis data kategoris, mengolah tanggal, menangani error, dan membuat visualisasi yang informatif.",
+    price: 69000,
     lessons: [
-      "Fungsi logika: IF, AND, OR, IFERROR",
-      "Lookup: VLOOKUP, XLOOKUP, INDEX-MATCH",
-      "Fungsi teks & tanggal untuk data kotor",
-      "Membersihkan data: duplikat, spasi, text to columns",
-      "SUMIF, COUNTIF, dan rekap bersyarat",
-      "PivotTable & PivotChart",
-      "Dashboard KPI otomatis",
-      "Studi kasus laporan kerja + assessment Level 2",
+      "Formula Logika Dasar (IF, AND, OR)",
+      "SUMIF & SUMIFS",
+      "COUNTIF & COUNTIFS",
+      "Penanganan Error Dasar (IFERROR)",
+      "Mengolah Tanggal dan Waktu (DATE, DATEDIF, TODAY)",
+      "AGGREGATE & SUBTOTAL",
+      "Conditional Formatting",
+      "Visualisasi Data (Chart & Grafik)",
     ],
+  },
+  {
+    slug: "level-3-control",
+    title: "Data Control & Quality",
+    level: "LEVEL 3 · CONTROL",
+    tagline: "File aman, input anti salah • 6 materi • Kursus inti",
+    description:
+      "“Amankan File & Cegah Human Error dalam Tim.” Target output: peserta mampu membuat template input yang aman dan anti salah.",
+    price: 59000,
+    lessons: [
+      "Protection Sheet & File Security",
+      "Data Validation (Dropdown List & Input Restriction)",
+      "Dependent Dropdown (dropdown bertingkat)",
+      "Named Range",
+      "Excel Table (Ctrl+T) & Structured Reference",
+      "Hyperlink Navigasi & Template Input yang Rapi",
+    ],
+  },
+  {
+    slug: "level-4-dashboard",
+    title: "Advanced Lookup & Interactive Dashboard",
+    level: "LEVEL 4 · DASHBOARD",
+    tagline: "Lookup dan laporan eksekutif • 6 materi • Kursus inti",
+    description:
+      "“Kuasai Otak Pengolahan Data untuk Laporan Eksekutif.” Target output: peserta mampu menghubungkan data antar-tabel dengan presisi, meringkas ribuan baris data secara instan, dan menyusun dashboard interaktif standar eksekutif.",
+    price: 99000,
+    lessons: [
+      "Formula Lookup (VLOOKUP & HLOOKUP)",
+      "Lookup Tingkat Lanjut (INDEX-MATCH & XLOOKUP)",
+      "Kombinasi Lookup dengan IFERROR",
+      "Mengenal & Membuat Pivot Table",
+      "Memodifikasi Pivot Table (Slicers, Timeline, Calculated Fields)",
+      "Membuat Interactive Dashboard Sederhana untuk Eksekutif",
+    ],
+  },
+  {
+    slug: "level-5-automation",
+    title: "Excel Automation & Power Tools",
+    level: "LEVEL 5 · AUTOMATION",
+    tagline: "Laporan jadi sendiri, sekali klik • 8 materi • E-course lanjutan • NEW COURSE",
+    description:
+      "“Sekali Setup, Laporan Jadi Sendiri: Dari Berjam-jam Jadi Sekali Klik.” Target output: peserta mampu mengotomatiskan pekerjaan Excel yang berulang.",
+    price: 119000,
+    lessons: [
+      "Dynamic Array Formula (FILTER, SORT, UNIQUE, SEQUENCE)",
+      "Pengenalan Power Query: import data dari Excel, CSV, dan folder",
+      "Transformasi data di Power Query (ubah tipe data, split, replace, unpivot)",
+      "Merge & Append Query",
+      "Refresh otomatis: hubungkan Power Query ke Pivot Table dan dashboard",
+      "Merekam Macro & menjalankannya dengan tombol",
+      "Dasar VBA (membaca dan mengedit kode macro: variabel, IF, loop sederhana)",
+      "Mini project: membuat laporan otomatis dari data mentah sampai dashboard",
+    ],
+  },
+  {
+    slug: "paket-level-1-4",
+    legacySlug: "excel-career-bundle",
+    title: "Paket Level 1–4",
+    level: "PAKET KURSUS INTI",
+    tagline: "Kursus inti Level 1–4 dalam satu paket • Harga normal Rp276.000",
+    description:
+      "Paket kursus inti Level 1–4: Level 1 Fundamentals, Level 2 Analysis, Level 3 Control, dan Level 4 Dashboard. Harga normal Rp276.000, harga paket Rp249.000. Membeli paket ini mendaftarkanmu ke keempat level tersebut.",
+    price: 249000,
+    lessons: [],
   },
   {
     slug: "excel-for-hrd",
     title: "Excel for HRD",
-    level: "PROFESSION",
-    tagline: "Studi kasus kebutuhan HR",
+    level: "TEMATIK",
+    tagline: "Studi kasus kebutuhan HR: rekap absensi, payroll, laporan karyawan",
     description:
-      "Template dan rumus untuk kebutuhan HR: database karyawan, absensi, payroll sederhana, dan rekap cuti.",
+      "Course tematik/profesi di Level 5 dengan studi kasus kebutuhan HR: rekap absensi, payroll, dan laporan karyawan.",
     price: 99000,
     lessons: [
       "Database karyawan yang terstruktur",
@@ -164,40 +235,34 @@ const COURSE_SEED: Array<{
   {
     slug: "power-bi",
     title: "Power BI",
-    level: "DATA",
+    level: "TEMATIK",
     tagline: "Dashboard & visual analytics",
-    description: "Visualisasi data dan dashboard interaktif dengan Power BI. Segera hadir di KEI Learning.",
+    description:
+      "Course tematik/profesi di Level 5: dashboard & visual analytics dengan Power BI. Segera hadir di KEI Learning.",
     price: null,
     lessons: [],
   },
   {
     slug: "sql-for-professional",
     title: "SQL for Professional",
-    level: "DATA",
+    level: "TEMATIK",
     tagline: "Query & data analysis",
-    description: "Query dan analisis data dengan SQL untuk profesional. Segera hadir di KEI Learning.",
+    description:
+      "Course tematik/profesi di Level 5: query & data analysis dengan SQL. Segera hadir di KEI Learning.",
     price: null,
     lessons: [],
   },
-  {
-    slug: "excel-career-bundle",
-    title: "Excel Career Bundle",
-    level: "BUNDLE",
-    tagline: "Learning path + assessment",
-    description:
-      "Paket lengkap jalur karier Excel: Fundamental sampai mahir, practice case, dan assessment sertifikasi.",
-    price: 199000,
-    lessons: [
-      "Jalur Fundamental: rumus & format dasar",
-      "Jalur Intermediate: lookup, PivotTable, dashboard",
-      "Jalur Advanced: Power Query dasar",
-      "Array formula & fungsi dinamis",
-      "Otomasi laporan berulang",
-      "Mini project portofolio",
-      "Assessment sertifikasi Level 3",
-    ],
-  },
 ];
+
+const COURSE_LEVEL_VALUES = [
+  "LEVEL 1 · FUNDAMENTALS",
+  "LEVEL 2 · ANALYSIS",
+  "LEVEL 3 · CONTROL",
+  "LEVEL 4 · DASHBOARD",
+  "LEVEL 5 · AUTOMATION",
+  "TEMATIK",
+  "PAKET KURSUS INTI",
+] as const;
 
 const LIVE_SEED = [
   {
@@ -220,10 +285,62 @@ const LIVE_SEED = [
   },
 ];
 
-async function seedCatalog(db: Db): Promise<void> {
-  const existing = await db.select({ id: schema.courses.id }).from(schema.courses).limit(1);
-  if (existing.length === 0) {
-    for (const [i, c] of COURSE_SEED.entries()) {
+async function replaceLessons(db: Db, courseId: number, titles: string[]): Promise<void> {
+  const existing = await db
+    .select()
+    .from(schema.lessons)
+    .where(eq(schema.lessons.courseId, courseId))
+    .orderBy(asc(schema.lessons.sort));
+  const same =
+    existing.length === titles.length && existing.every((l, i) => l.title === titles[i]);
+  if (same) return;
+  const lessonIds = existing.map((l) => l.id);
+  if (lessonIds.length > 0) {
+    await db
+      .delete(schema.lessonProgress)
+      .where(inArray(schema.lessonProgress.lessonId, lessonIds));
+  }
+  await db.delete(schema.lessons).where(eq(schema.lessons.courseId, courseId));
+  for (const [j, title] of titles.entries()) {
+    await db.insert(schema.lessons).values({ courseId, title, sort: j });
+  }
+}
+
+// Sinkronisasi satu kali ke kurikulum 2027. Kursus lama yang setara dipakai
+// ulang barisnya (enrollment & order peserta lama tetap menempel), kursus
+// tambahan admin tidak disentuh. Penanda di app_meta mencegah katalog yang
+// sudah diedit/dihapus admin dihidupkan lagi pada kunjungan berikutnya.
+async function syncCurriculum(db: Db): Promise<void> {
+  const meta = await db
+    .select()
+    .from(schema.appMeta)
+    .where(eq(schema.appMeta.key, "curriculum_2027"))
+    .limit(1);
+  if (meta.length > 0) return;
+  const existing = await db.select().from(schema.courses);
+  const usedIds = new Set<number>();
+  for (const [i, c] of COURSE_SEED.entries()) {
+    const found =
+      existing.find((e) => e.slug === c.slug && !usedIds.has(e.id)) ??
+      (c.legacySlug
+        ? existing.find((e) => e.slug === c.legacySlug && !usedIds.has(e.id))
+        : undefined);
+    if (found) {
+      usedIds.add(found.id);
+      await db
+        .update(schema.courses)
+        .set({
+          slug: c.slug,
+          title: c.title,
+          level: c.level,
+          tagline: c.tagline,
+          description: c.description,
+          price: c.price,
+          sort: i,
+        })
+        .where(eq(schema.courses.id, found.id));
+      await replaceLessons(db, found.id, c.lessons);
+    } else {
       const inserted = await db
         .insert(schema.courses)
         .values({
@@ -238,12 +355,16 @@ async function seedCatalog(db: Db): Promise<void> {
         .returning({ id: schema.courses.id });
       const courseId = inserted[0]?.id;
       if (courseId) {
-        for (const [j, title] of c.lessons.entries()) {
-          await db.insert(schema.lessons).values({ courseId, title, sort: j });
-        }
+        usedIds.add(courseId);
+        await replaceLessons(db, courseId, c.lessons);
       }
     }
   }
+  await db.insert(schema.appMeta).values({ key: "curriculum_2027", value: "1" });
+}
+
+async function seedCatalog(db: Db): Promise<void> {
+  await syncCurriculum(db);
   const v = await db.select({ id: schema.vouchers.id }).from(schema.vouchers).limit(1);
   if (v.length === 0) {
     await db.insert(schema.vouchers).values({
@@ -416,6 +537,114 @@ const ASSESSMENTS: Record<
     ],
   },
 };
+
+// ---------- placement test (gratis, terbuka setelah bagikan referral ke WhatsApp) ----------
+// 10 soal pilihan ganda, 2 soal per level sesuai topik kurikulum. Rekomendasi
+// adalah level pertama yang belum dikuasai (kedua soalnya belum benar semua);
+// bila semua level dikuasai, rekomendasi tetap Level 5 untuk pendalaman tematik.
+
+const PLACEMENT_LEVELS: Array<{ level: number; slug: string; title: string }> = [
+  { level: 1, slug: "level-1-fundamentals", title: "Level 1 · Fundamentals — Excel Fundamentals & Data Cleaning" },
+  { level: 2, slug: "level-2-analysis", title: "Level 2 · Analysis — Data Analysis & Visualization" },
+  { level: 3, slug: "level-3-control", title: "Level 3 · Control — Data Control & Quality" },
+  { level: 4, slug: "level-4-dashboard", title: "Level 4 · Dashboard — Advanced Lookup & Interactive Dashboard" },
+  { level: 5, slug: "level-5-automation", title: "Level 5 · Automation — Excel Automation & Power Tools" },
+];
+
+const PLACEMENT_QUESTIONS: Array<{
+  level: number;
+  q: string;
+  options: string[];
+  answer: number;
+}> = [
+  {
+    level: 1,
+    q: "Rumus untuk menjumlahkan sel B2 sampai B6 adalah…",
+    options: ["=TOTAL(B2:B6)", "=SUM(B2:B6)", "=ADD(B2:B6)", "=SUM(B2-B6)"],
+    answer: 1,
+  },
+  {
+    level: 1,
+    q: "Tanda $ pada referensi $A$1 berfungsi untuk…",
+    options: [
+      "Mengubah sel menjadi format mata uang",
+      "Mengunci referensi sel saat rumus disalin ke sel lain",
+      "Menyembunyikan isi sel",
+      "Mengubah isi sel menjadi teks",
+    ],
+    answer: 1,
+  },
+  {
+    level: 2,
+    q: "Untuk menjumlahkan penjualan hanya dari kategori “Apel”, fungsi yang tepat adalah…",
+    options: ["SUMIF", "COUNT", "VLOOKUP", "AVERAGE"],
+    answer: 0,
+  },
+  {
+    level: 2,
+    q: "Fitur untuk menyorot otomatis nilai di bawah 70 dengan warna merah adalah…",
+    options: ["Data Validation", "Conditional Formatting", "Freeze Panes", "Text to Columns"],
+    answer: 1,
+  },
+  {
+    level: 3,
+    q: "Agar pengguna hanya bisa memilih dari daftar dropdown saat mengisi sel, fitur yang dipakai adalah…",
+    options: ["Named Range", "Hyperlink", "Data Validation tipe List", "Paste Special"],
+    answer: 2,
+  },
+  {
+    level: 3,
+    q: "Untuk mencegah tim mengubah rumus di template input, yang dilakukan adalah…",
+    options: [
+      "Protection Sheet pada sel rumus",
+      "Menghapus semua rumus",
+      "Mengganti warna sheet",
+      "Menambah kolom kosong",
+    ],
+    answer: 0,
+  },
+  {
+    level: 4,
+    q: "Untuk mengambil nama produk dari tabel lain berdasarkan kode produk, fungsi yang tepat adalah…",
+    options: ["SUMIFS", "XLOOKUP atau INDEX-MATCH", "COUNTIF", "TRIM"],
+    answer: 1,
+  },
+  {
+    level: 4,
+    q: "Di Pivot Table, Slicer berfungsi untuk…",
+    options: [
+      "Memotong baris data",
+      "Filter interaktif dengan tombol yang bisa diklik",
+      "Mengunci file dengan kata sandi",
+      "Mengubah data menjadi gambar",
+    ],
+    answer: 1,
+  },
+  {
+    level: 5,
+    q: "Power Query paling tepat digunakan untuk…",
+    options: [
+      "Menggambar grafik 3D",
+      "Mengimpor dan mentransformasi data dari Excel, CSV, atau folder lalu me-refresh-nya otomatis",
+      "Mengirim email ke tim",
+      "Membuat presentasi",
+    ],
+    answer: 1,
+  },
+  {
+    level: 5,
+    q: "Untuk merekam rangkaian langkah yang berulang lalu menjalankannya sekali klik tombol, fitur yang dipakai adalah…",
+    options: ["Macro", "Filter", "Sort", "Merge Cells"],
+    answer: 0,
+  },
+];
+
+function placementRecommendation(perLevelCorrect: number[]): number {
+  for (let level = 1; level <= 5; level++) {
+    if ((perLevelCorrect[level - 1] ?? 0) < 2) return level;
+  }
+  return 5;
+}
 
 // ---------- konten Strategy (khusus admin, hanya dari server) ----------
 
@@ -707,7 +936,7 @@ async function awardCompletedCoursePoints(
 
 export const Actions = {
   seedCatalog: defineAction({
-    description: "Mengisi katalog awal KEI (6 kursus, materi, live class, voucher sambutan) bila database masih kosong.",
+    description: "Mengisi katalog kurikulum KEI (Level 1–5, Paket Level 1–4, tematik, live class, voucher sambutan) bila belum tersinkron.",
     request: z.object({}),
     response: okResponse,
     async handler(ctx): Promise<z.infer<typeof okResponse>> {
@@ -1138,6 +1367,35 @@ export const Actions = {
         .limit(1);
       if (existing.length === 0) {
         await db.insert(schema.enrollments).values({ userId: user.id, courseId: order.courseId });
+      }
+      // Paket Level 1–4 sekaligus mendaftarkan peserta ke keempat level inti.
+      const boughtRows = await db
+        .select()
+        .from(schema.courses)
+        .where(eq(schema.courses.id, order.courseId))
+        .limit(1);
+      if (boughtRows[0]?.slug === "paket-level-1-4") {
+        const levelCourses = await db
+          .select()
+          .from(schema.courses)
+          .where(
+            inArray(schema.courses.slug, [
+              "level-1-fundamentals",
+              "level-2-analysis",
+              "level-3-control",
+              "level-4-dashboard",
+            ]),
+          );
+        const mine = await db
+          .select()
+          .from(schema.enrollments)
+          .where(eq(schema.enrollments.userId, user.id));
+        const mineIds = new Set(mine.map((e) => e.courseId));
+        for (const lc of levelCourses) {
+          if (!mineIds.has(lc.id)) {
+            await db.insert(schema.enrollments).values({ userId: user.id, courseId: lc.id });
+          }
+        }
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -2194,6 +2452,160 @@ export const Actions = {
     },
   }),
 
+  getPlacement: defineAction({
+    description:
+      "Status Placement Test pengguna: apakah sudah membagikan kode referral ke WhatsApp, soal tes (bila sudah terbuka), dan hasil rekomendasi level terakhir.",
+    request: z.object({ token: tokenField }),
+    response: z.object({
+      shared: z.boolean(),
+      referralCode: z.string(),
+      questions: z.array(
+        z.object({ level: z.number(), q: z.string(), options: z.array(z.string()) }),
+      ),
+      result: z
+        .object({
+          score: z.number(),
+          recommendedLevel: z.number(),
+          recommendedSlug: z.string(),
+          recommendedTitle: z.string(),
+          attempts: z.number(),
+          updatedAt: z.string(),
+        })
+        .nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.placementProfiles)
+        .where(eq(schema.placementProfiles.userId, user.id))
+        .limit(1);
+      const profile = rows[0];
+      const shared = Boolean(profile?.referralSharedAt);
+      const rec =
+        profile?.recommendedLevel != null
+          ? PLACEMENT_LEVELS.find((l) => l.level === profile.recommendedLevel)
+          : undefined;
+      return {
+        shared,
+        referralCode: user.referralCode,
+        questions: shared
+          ? PLACEMENT_QUESTIONS.map((q) => ({ level: q.level, q: q.q, options: q.options }))
+          : [],
+        result:
+          profile && profile.score != null && rec
+            ? {
+                score: profile.score,
+                recommendedLevel: rec.level,
+                recommendedSlug: rec.slug,
+                recommendedTitle: rec.title,
+                attempts: profile.attempts,
+                updatedAt: profile.updatedAt.toISOString(),
+              }
+            : null,
+      };
+    },
+  }),
+
+  markReferralShared: defineAction({
+    description:
+      "Mencatat bahwa pengguna mengetuk tombol bagikan kode referral ke WhatsApp, sehingga Placement Test gratis terbuka untuk akunnya.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ shared: z.literal(true), referralCode: z.string() }),
+    async handler(ctx, args): Promise<{ shared: true; referralCode: string }> {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.placementProfiles)
+        .where(eq(schema.placementProfiles.userId, user.id))
+        .limit(1);
+      const profile = rows[0];
+      if (!profile) {
+        await db.insert(schema.placementProfiles).values({
+          userId: user.id,
+          referralSharedAt: new Date(),
+          attempts: 0,
+          updatedAt: new Date(),
+        });
+      } else if (!profile.referralSharedAt) {
+        await db
+          .update(schema.placementProfiles)
+          .set({ referralSharedAt: new Date(), updatedAt: new Date() })
+          .where(eq(schema.placementProfiles.userId, user.id));
+      }
+      ctx.invalidateQueries();
+      return { shared: true, referralCode: user.referralCode };
+    },
+  }),
+
+  submitPlacement: defineAction({
+    description:
+      "Menilai jawaban Placement Test (10 soal, Level 1–5) dan menyimpan rekomendasi level awal ke akun pengguna; hanya untuk yang sudah membagikan kode referral ke WhatsApp.",
+    request: z.object({
+      token: tokenField,
+      answers: z
+        .array(z.number().int().min(0).max(3))
+        .length(10, "Jawab semua 10 soal Placement Test."),
+    }),
+    response: z.object({
+      score: z.number(),
+      correct: z.number(),
+      total: z.number(),
+      recommendedLevel: z.number(),
+      recommendedSlug: z.string(),
+      recommendedTitle: z.string(),
+      perLevel: z.array(
+        z.object({ level: z.number(), correct: z.number(), total: z.number() }),
+      ),
+      attempts: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.placementProfiles)
+        .where(eq(schema.placementProfiles.userId, user.id))
+        .limit(1);
+      const profile = rows[0];
+      if (!profile?.referralSharedAt)
+        throw new Error(
+          "Placement Test masih terkunci. Bagikan dulu kode referralmu ke WhatsApp untuk membukanya.",
+        );
+      const perLevelCorrect = [0, 0, 0, 0, 0];
+      let correct = 0;
+      PLACEMENT_QUESTIONS.forEach((q, i) => {
+        if (args.answers[i] === q.answer) {
+          correct++;
+          perLevelCorrect[q.level - 1] = (perLevelCorrect[q.level - 1] ?? 0) + 1;
+        }
+      });
+      const score = Math.round((correct / PLACEMENT_QUESTIONS.length) * 100);
+      const recommendedLevel = placementRecommendation(perLevelCorrect);
+      const rec =
+        PLACEMENT_LEVELS.find((l) => l.level === recommendedLevel) ?? PLACEMENT_LEVELS[0];
+      if (!rec) throw new Error("Rekomendasi level tidak ditemukan.");
+      const attempts = profile.attempts + 1;
+      await db
+        .update(schema.placementProfiles)
+        .set({ score, recommendedLevel, attempts, updatedAt: new Date() })
+        .where(eq(schema.placementProfiles.userId, user.id));
+      ctx.invalidateQueries();
+      return {
+        score,
+        correct,
+        total: PLACEMENT_QUESTIONS.length,
+        recommendedLevel,
+        recommendedSlug: rec.slug,
+        recommendedTitle: rec.title,
+        perLevel: perLevelCorrect.map((c, i) => ({ level: i + 1, correct: c, total: 2 })),
+        attempts,
+      };
+    },
+  }),
+
   strategy: defineAction({
     description: "Halaman KEI Strategy (SWOT, 23 strategi TOWS, daftar pengguna) — hanya untuk admin.",
     request: z.object({ token: tokenField }),
@@ -2285,7 +2697,7 @@ export const Actions = {
     request: z.object({
       token: tokenField,
       title: z.string().trim().min(2, "Judul kursus minimal 2 karakter.").max(120),
-      level: z.enum(["BEGINNER", "INTERMEDIATE", "PROFESSION", "DATA", "BUNDLE"]),
+      level: z.enum(COURSE_LEVEL_VALUES),
       tagline: z.string().trim().max(160).default(""),
       description: z.string().trim().min(1, "Isi deskripsi kursus.").max(1000),
       price: z.number().int().min(0).max(100000000).nullable(),
@@ -2337,7 +2749,7 @@ export const Actions = {
       token: tokenField,
       courseId: z.number().int().positive(),
       title: z.string().trim().min(2, "Judul kursus minimal 2 karakter.").max(120),
-      level: z.enum(["BEGINNER", "INTERMEDIATE", "PROFESSION", "DATA", "BUNDLE"]),
+      level: z.enum(COURSE_LEVEL_VALUES),
       tagline: z.string().trim().max(160).default(""),
       description: z.string().trim().min(1, "Isi deskripsi kursus.").max(1000),
       price: z.number().int().min(0).max(100000000).nullable(),
@@ -2382,12 +2794,13 @@ export const Actions = {
 
   resetCourses: defineAction({
     description:
-      "Admin mengembalikan katalog Learning ke 6 kursus bawaan KEI (kursus tambahan dihapus, editan dipulihkan).",
+      "Admin mengembalikan katalog Learning ke kurikulum bawaan KEI: Level 1–5, Paket Level 1–4, dan tematik (kursus tambahan dihapus, editan dipulihkan).",
     request: z.object({ token: tokenField }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await requireAdmin(db, args.token);
+      await syncCurriculum(db);
       const existing = await db.select().from(schema.courses);
       const seedSlugs = new Set(COURSE_SEED.map((c) => c.slug));
       for (const course of existing) {
@@ -2407,16 +2820,7 @@ export const Actions = {
               sort: i,
             })
             .where(eq(schema.courses.id, found.id));
-          const lessons = await db
-            .select({ id: schema.lessons.id })
-            .from(schema.lessons)
-            .where(eq(schema.lessons.courseId, found.id))
-            .limit(1);
-          if (lessons.length === 0) {
-            for (const [j, title] of c.lessons.entries()) {
-              await db.insert(schema.lessons).values({ courseId: found.id, title, sort: j });
-            }
-          }
+          await replaceLessons(db, found.id, c.lessons);
         } else {
           const inserted = await db
             .insert(schema.courses)

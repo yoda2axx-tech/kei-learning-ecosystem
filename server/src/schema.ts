@@ -212,6 +212,20 @@ export const referralCodes = sqliteTable("referral_codes", {
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });
 
+export const appMeta = sqliteTable("app_meta", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
+
+export const placementProfiles = sqliteTable("placement_profiles", {
+  userId: integer("user_id").primaryKey(),
+  referralSharedAt: ts("referral_shared_at"),
+  score: integer("score"),
+  recommendedLevel: integer("recommended_level"),
+  attempts: integer("attempts").notNull().default(0),
+  updatedAt: ts("updated_at").notNull().$defaultFn(() => new Date()),
+});
+
 export const credentialPointEvents = sqliteTable("credential_point_events", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   mentorId: integer("mentor_id").notNull(),
