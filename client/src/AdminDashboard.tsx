@@ -1,0 +1,1241 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Gift, GraduationCap, Heart,
+  Pencil, Plus, Search, Trash2, Trophy, Users, X,
+} from "lucide-react";
+import { api, type ApiResponse } from "./api";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+
+const FIELDS = actionFields<typeof Actions>();
+
+type Dashboard = ApiResponse<typeof api, "adminDashboard">;
+type Order = Dashboard["orders"][number];
+type ReferralCode = Dashboard["referralCodes"][number];
+type Tab = "sales" | "members" | "completion" | "feedback" | "calendar" | "referral" | "mentor";
+type Period = "daily" | "weekly" | "monthly";
+
+const rupiah = (n: number) => "Rp" + n.toLocaleString("id-ID");
+const fmtDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+const fmtDateTime = (iso: string) =>
+  new Date(iso).toLocaleString("id-ID", {
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+const roleLabel = (role: string) =>
+  role === "admin" ? "Admin KEI" : role === "mentor" ? "Mentor" : "Member";
+const pct = (part: number, total: number) =>
+  total === 0 ? "0%" : `${Math.round((part / total) * 1000) / 10}%`.replace(".", ",");
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : "Terjadi kesalahan. Coba lagi.";
+}
+
+// Tanggal kalender Asia/Jakarta (WIB) dari sebuah timestamp ISO: "YYYY-MM-DD".
+function jakartaKey(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "01";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+function todayJakartaKey(): string {
+  return jakartaKey(new Date().toISOString());
+}
+function addDaysKey(key: string, days: number): string {
+  const d = new Date(`${key}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+function mondayKey(key: string): string {
+  const d = new Date(`${key}T12:00:00Z`);
+  const dow = (d.getUTCDay() + 6) % 7; // Senin = 0
+  return addDaysKey(key, -dow);
+}
+const MONTHS_ID = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
+function labelDayKey(key: string): string {
+  const [y = "1970", m = "01", d = "01"] = key.split("-");
+  return `${Number(d)} ${MONTHS_ID[Number(m) - 1] ?? ""} ${y}`;
+}
+
+type Bucket = {
+  key: string;
+  label: string;
+  orders: number;
+  paid: number;
+  pending: number;
+  revenue: number;
+  discount: number;
+};
+
+function buildBuckets(orders: Order[], period: Period): { buckets: Bucket[]; inRange: Order[] } {
+  const today = todayJakartaKey();
+  const defs: Array<{ key: string; label: string; match: (dayKey: string) => boolean }> = [];
+  if (period === "daily") {
+    for (let i = 13; i >= 0; i--) {
+      const key = addDaysKey(today, -i);
+      defs.push({ key, label: labelDayKey(key), match: (d) => d === key });
+    }
+  } else if (period === "weekly") {
+    const thisMonday = mondayKey(today);
+    for (let i = 7; i >= 0; i--) {
+      const start = addDaysKey(thisMonday, -7 * i);
+      const end = addDaysKey(start, 6);
+      defs.push({
+        key: start,
+        label: `${labelDayKey(start)} – ${labelDayKey(end)}`,
+        match: (d) => d >= start && d <= end,
+      });
+    }
+  } else {
+    const [ty = 1970, tm = 1] = today.split("-").map(Number);
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(Date.UTC(ty, tm - 1 - i, 1));
+      const key = d.toISOString().slice(0, 7);
+      defs.push({
+        key,
+        label: `${MONTHS_ID[d.getUTCMonth()] ?? ""} ${d.getUTCFullYear()}`,
+        match: (day) => day.slice(0, 7) === key,
+      });
+    }
+  }
+  const buckets: Bucket[] = defs.map((d) => ({
+    key: d.key, label: d.label, orders: 0, paid: 0, pending: 0, revenue: 0, discount: 0,
+  }));
+  const inRange: Order[] = [];
+  for (const o of orders) {
+    const dayKey = jakartaKey(o.status === "lunas" && o.paidAt ? o.paidAt : o.createdAt);
+    const idx = defs.findIndex((d) => d.match(dayKey));
+    if (idx < 0) continue;
+    inRange.push(o);
+    const b = buckets[idx];
+    if (!b) continue;
+    b.orders += 1;
+    if (o.status === "lunas") {
+      b.paid += 1;
+      b.revenue += o.amount;
+      b.discount += o.discount;
+    } else {
+      b.pending += 1;
+    }
+  }
+  return { buckets, inRange };
+}
+
+export function AdminDashboardPage({
+  token, showToast,
+}: {
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const [tab, setTab] = useState<Tab>("sales");
+  const data = useQuery({
+    queryKey: ["admin-dashboard", token],
+    queryFn: () => api.adminDashboard({ token }),
+  });
+  const d = data.data;
+
+  const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
+    { id: "sales", label: "Rekap Penjualan", icon: <BarChart3 size={16} /> },
+    { id: "members", label: "Rekap Anggota", icon: <Users size={16} /> },
+    { id: "completion", label: "Penyelesaian Course", icon: <Trophy size={16} /> },
+    { id: "feedback", label: "Feedback Peserta", icon: <Heart size={16} /> },
+    { id: "calendar", label: "Kalender Plan", icon: <CalendarDays size={16} /> },
+    { id: "referral", label: "Kode Referral", icon: <Gift size={16} /> },
+    { id: "mentor", label: "Mentor", icon: <GraduationCap size={16} /> },
+  ];
+
+  return (
+    <main className="page">
+      <div className="eyebrow">Khusus Admin</div>
+      <h1 className="title">Dashboard Admin</h1>
+      <p className="sub">
+        Rekap penjualan, anggota, penyelesaian course, feedback peserta, kalender plan,
+        kode referral, dan mentor KEI.
+      </p>
+      <div className="admin-tabs" role="tablist" aria-label="Menu dashboard admin">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            className={tab === t.id ? "active" : ""}
+            onClick={() => setTab(t.id)}
+          >
+            {t.icon} {t.label}
+          </button>
+        ))}
+      </div>
+      {data.isPending ? (
+        <p className="sub" style={{ marginTop: 20 }}>Memuat dashboard admin…</p>
+      ) : data.isError || !d ? (
+        <div className="card empty" style={{ marginTop: 20 }}>
+          <b>Dashboard tidak bisa dimuat</b>
+          {data.isError ? errText(data.error) : "Coba muat ulang halaman."}
+        </div>
+      ) : (
+        <>
+          {tab === "sales" && <SalesTab orders={d.orders} />}
+          {tab === "members" && <MembersTab members={d.members} />}
+          {tab === "completion" && <CompletionTab completion={d.completion} />}
+          {tab === "feedback" && (
+            <FeedbackTab feedback={d.feedback} token={token} showToast={showToast} />
+          )}
+          {tab === "calendar" && (
+            <CalendarTab
+              calendar={d.calendar}
+              liveSessions={d.liveSessions}
+              token={token}
+              showToast={showToast}
+            />
+          )}
+          {tab === "mentor" && (
+            <MentorTab mentors={d.mentors} requests={d.mentorRequests} token={token} showToast={showToast} />
+          )}
+          {tab === "referral" && (
+            <ReferralTab codes={d.referralCodes} members={d.members} token={token} showToast={showToast} />
+          )}
+        </>
+      )}
+    </main>
+  );
+}
+
+// ---------- 1. Rekap Penjualan ----------
+
+function SalesTab({ orders }: { orders: Order[] }) {
+  const [period, setPeriod] = useState<Period>("daily");
+  const { buckets, inRange } = useMemo(() => buildBuckets(orders, period), [orders, period]);
+  const totalRevenue = buckets.reduce((s, b) => s + b.revenue, 0);
+  const totalOrders = buckets.reduce((s, b) => s + b.orders, 0);
+  const totalPaid = buckets.reduce((s, b) => s + b.paid, 0);
+  const totalPending = buckets.reduce((s, b) => s + b.pending, 0);
+  const totalDiscount = buckets.reduce((s, b) => s + b.discount, 0);
+  const rangeLabel =
+    period === "daily" ? "14 hari terakhir" : period === "weekly" ? "8 minggu terakhir" : "6 bulan terakhir";
+  const periodLabel = period === "daily" ? "Harian" : period === "weekly" ? "Mingguan" : "Bulanan";
+
+  const perCourse = useMemo(() => {
+    const map = new Map<string, { title: string; orders: number; paid: number; revenue: number }>();
+    for (const o of inRange) {
+      const row = map.get(o.courseTitle) ?? { title: o.courseTitle, orders: 0, paid: 0, revenue: 0 };
+      row.orders += 1;
+      if (o.status === "lunas") {
+        row.paid += 1;
+        row.revenue += o.amount;
+      }
+      map.set(o.courseTitle, row);
+    }
+    return [...map.values()].sort((a, b) => b.revenue - a.revenue);
+  }, [inRange]);
+
+  return (
+    <section>
+      <div className="tabs" style={{ maxWidth: 520 }} role="tablist" aria-label="Periode penjualan">
+        {(["daily", "weekly", "monthly"] as Period[]).map((p) => (
+          <button
+            key={p}
+            type="button"
+            role="tab"
+            aria-selected={period === p}
+            className={period === p ? "active" : ""}
+            onClick={() => setPeriod(p)}
+          >
+            {p === "daily" ? "Harian" : p === "weekly" ? "Mingguan" : "Bulanan"}
+          </button>
+        ))}
+      </div>
+      <p className="sub" style={{ fontSize: 13.5 }}>
+        Periode {periodLabel.toLowerCase()} • {rangeLabel} • waktu WIB. Pendapatan dihitung
+        dari order yang sudah lunas.
+      </p>
+      <div className="grid4">
+        <div className="card"><div className="stat-num">{rupiah(totalRevenue)}</div><small className="sub">Total pendapatan (lunas)</small></div>
+        <div className="card"><div className="stat-num">{totalOrders.toLocaleString("id-ID")}</div><small className="sub">Jumlah order</small></div>
+        <div className="card"><div className="stat-num">{totalPaid.toLocaleString("id-ID")}</div><small className="sub">Order lunas</small></div>
+        <div className="card"><div className="stat-num">{totalPending.toLocaleString("id-ID")}</div><small className="sub">Menunggu pembayaran</small></div>
+      </div>
+      <p className="sub" style={{ fontSize: 13.5, marginTop: 10 }}>
+        Total diskon voucher pada order lunas periode ini: <b>{rupiah(totalDiscount)}</b>
+      </p>
+
+      <h2 className="admin-h2">Rincian {periodLabel}</h2>
+      <div className="table-wrap">
+        <table className="plain">
+          <thead>
+            <tr><th>Periode</th><th>Order</th><th>Lunas</th><th>Menunggu</th><th>Pendapatan</th></tr>
+          </thead>
+          <tbody>
+            {[...buckets].reverse().map((b) => (
+              <tr key={b.key}>
+                <td>{b.label}</td>
+                <td>{b.orders}</td>
+                <td>{b.paid}</td>
+                <td>{b.pending}</td>
+                <td><b>{rupiah(b.revenue)}</b></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h2 className="admin-h2">Rincian per Course</h2>
+      {perCourse.length === 0 ? (
+        <div className="card empty"><b>Belum ada penjualan</b>Belum ada order pada periode ini.</div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead><tr><th>Course</th><th>Order</th><th>Lunas</th><th>Pendapatan</th></tr></thead>
+            <tbody>
+              {perCourse.map((c) => (
+                <tr key={c.title}>
+                  <td>{c.title}</td><td>{c.orders}</td><td>{c.paid}</td><td><b>{rupiah(c.revenue)}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2 className="admin-h2">Order Terakhir</h2>
+      {orders.length === 0 ? (
+        <div className="card empty"><b>Belum ada order</b>Order checkout peserta akan muncul di sini.</div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr><th>Tanggal</th><th>Pembeli</th><th>Course</th><th>Nominal</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {orders.slice(0, 30).map((o) => (
+                <tr key={o.id}>
+                  <td>{fmtDateTime(o.paidAt ?? o.createdAt)}</td>
+                  <td>{o.buyerName}<br /><small className="sub">{o.buyerEmail}</small></td>
+                  <td>{o.courseTitle}{o.voucherCode ? <><br /><small className="sub">Voucher {o.voucherCode}</small></> : null}</td>
+                  <td><b>{rupiah(o.amount)}</b>{o.discount > 0 ? <><br /><small className="sub">Diskon {rupiah(o.discount)}</small></> : null}</td>
+                  <td><span className={`pill${o.status === "lunas" ? "" : " amber"}`}>{o.status === "lunas" ? "LUNAS" : "MENUNGGU PEMBAYARAN"}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- 2. Rekap Anggota ----------
+
+function MembersTab({ members }: { members: Dashboard["members"] }) {
+  const [query, setQuery] = useState("");
+  const [role, setRole] = useState("semua");
+  const filtered = members.filter((m) => {
+    if (role !== "semua" && m.role !== role) return false;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return [m.name, m.email, m.city, m.headline, m.referralCode, m.referredCode]
+      .join(" ").toLowerCase().includes(q);
+  });
+  const counts = {
+    total: members.length,
+    member: members.filter((m) => m.role === "member").length,
+    mentor: members.filter((m) => m.role === "mentor").length,
+    admin: members.filter((m) => m.role === "admin").length,
+  };
+  return (
+    <section>
+      <div className="grid4">
+        <div className="card"><div className="stat-num">{counts.total}</div><small className="sub">Total anggota terdaftar</small></div>
+        <div className="card"><div className="stat-num">{counts.member}</div><small className="sub">Member</small></div>
+        <div className="card"><div className="stat-num">{counts.mentor}</div><small className="sub">Mentor</small></div>
+        <div className="card"><div className="stat-num">{counts.admin}</div><small className="sub">Admin</small></div>
+      </div>
+      <div className="admin-filter">
+        <div className="searchbox" style={{ display: "flex", maxWidth: 420 }}>
+          <Search size={17} aria-hidden />
+          <input
+            aria-label="Cari anggota"
+            placeholder="Cari nama, email, kota, kode referral…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <label className="flabel" htmlFor="member-role-filter">Filter role</label>
+        <select
+          id="member-role-filter"
+          className="field"
+          style={{ width: "auto", margin: 0 }}
+          value={role}
+          onChange={(e) => setRole(e.target.value)}
+        >
+          <option value="semua">Semua role</option>
+          <option value="member">Member</option>
+          <option value="mentor">Mentor</option>
+          <option value="admin">Admin</option>
+        </select>
+      </div>
+      <p className="sub" style={{ fontSize: 13.5 }}>
+        Menampilkan {filtered.length} dari {members.length} anggota.
+      </p>
+      {filtered.length === 0 ? (
+        <div className="card empty"><b>Tidak ada anggota yang cocok</b>Coba ubah kata pencarian atau filter role.</div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr>
+                <th>Nama</th><th>Email</th><th>Role</th><th>Tanggal Daftar</th>
+                <th>Kota / Headline</th><th>Kode Referral</th><th>Bergabung via</th>
+                <th>Points</th><th>Course Diikuti</th><th>Belanja Lunas</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((m) => (
+                <tr key={m.id}>
+                  <td><b>{m.name}</b></td>
+                  <td>{m.email}</td>
+                  <td><span className="pill">{roleLabel(m.role).toUpperCase()}</span></td>
+                  <td>{fmtDate(m.createdAt)}</td>
+                  <td>{[m.city, m.headline].filter(Boolean).join(" • ") || "—"}</td>
+                  <td><code>{m.referralCode}</code></td>
+                  <td>{m.referredCode ? <><code>{m.referredCode}</code>{m.referredByName ? <><br /><small className="sub">dari {m.referredByName}</small></> : null}</> : "—"}</td>
+                  <td>{m.points.toLocaleString("id-ID")}</td>
+                  <td>{m.enrolledCount}</td>
+                  <td>{m.paidOrderCount} order<br /><b>{rupiah(m.totalSpent)}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- 3. Penyelesaian Course ----------
+
+function CompletionTab({ completion }: { completion: Dashboard["completion"] }) {
+  const totalEnrolled = completion.reduce((s, c) => s + c.enrolled, 0);
+  const totalCompleted = completion.reduce((s, c) => s + c.completed, 0);
+  const totalNot = totalEnrolled - totalCompleted;
+  return (
+    <section>
+      <p className="sub" style={{ fontSize: 13.5 }}>
+        Peserta dihitung selesai bila semua materi course-nya sudah ditandai selesai.
+      </p>
+      <div className="grid4">
+        <div className="card"><div className="stat-num">{totalEnrolled}</div><small className="sub">Total peserta terdaftar course</small></div>
+        <div className="card"><div className="stat-num">{pct(totalCompleted, totalEnrolled)}</div><small className="sub">Sudah menyelesaikan ({totalCompleted} peserta)</small></div>
+        <div className="card"><div className="stat-num">{pct(totalNot, totalEnrolled)}</div><small className="sub">Belum menyelesaikan ({totalNot} peserta)</small></div>
+        <div className="card">
+          <small className="sub">Progres penyelesaian keseluruhan</small>
+          <div className="progress" style={{ marginTop: 12 }} role="img"
+            aria-label={`Penyelesaian keseluruhan ${pct(totalCompleted, totalEnrolled)}`}>
+            <span style={{ width: totalEnrolled === 0 ? "0%" : `${(totalCompleted / totalEnrolled) * 100}%` }} />
+          </div>
+          <small className="sub">{totalCompleted} dari {totalEnrolled} peserta selesai</small>
+        </div>
+      </div>
+      <h2 className="admin-h2">Per Course</h2>
+      <div className="table-wrap">
+        <table className="plain">
+          <thead>
+            <tr>
+              <th>Course</th><th>Materi</th><th>Peserta</th>
+              <th>Selesai</th><th>% Selesai</th><th>Belum Selesai</th><th>% Belum</th><th>Progres</th>
+            </tr>
+          </thead>
+          <tbody>
+            {completion.map((c) => (
+              <tr key={c.courseId}>
+                <td><b>{c.courseTitle}</b><br /><small className="sub">{c.level}</small></td>
+                <td>{c.lessonCount}</td>
+                <td>{c.enrolled}</td>
+                <td>{c.completed}</td>
+                <td><b>{pct(c.completed, c.enrolled)}</b></td>
+                <td>{c.notCompleted}</td>
+                <td><b>{pct(c.notCompleted, c.enrolled)}</b></td>
+                <td style={{ minWidth: 120 }}>
+                  <div className="progress" role="img"
+                    aria-label={`${c.courseTitle} selesai ${pct(c.completed, c.enrolled)}`}>
+                    <span style={{ width: c.enrolled === 0 ? "0%" : `${(c.completed / c.enrolled) * 100}%` }} />
+                  </div>
+                  {c.lessonCount === 0 && <small className="sub">Materi belum ada</small>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+// ---------- 4. Feedback Peserta ----------
+
+function FeedbackTab({
+  feedback, token, showToast,
+}: {
+  feedback: Dashboard["feedback"];
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [status, setStatusFilter] = useState("semua");
+  const [query, setQuery] = useState("");
+  const setStatus = useMutation({
+    mutationFn: (v: { feedbackId: number; status: "Baru" | "Ditinjau" | "Selesai" }) =>
+      api.setFeedbackStatus({ token, ...v }),
+    onSuccess: () => void queryClient.invalidateQueries(),
+    onError: (e) => showToast(errText(e)),
+  });
+  const filtered = feedback.filter((f) => {
+    if (status !== "semua" && f.status !== status) return false;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return [f.authorName, f.authorEmail, f.courseTitle ?? "", f.category, f.body]
+      .join(" ").toLowerCase().includes(q);
+  });
+  return (
+    <section>
+      <div className="grid4">
+        <div className="card"><div className="stat-num">{feedback.length}</div><small className="sub">Total feedback masuk</small></div>
+        <div className="card"><div className="stat-num">{feedback.filter((f) => f.status === "Baru").length}</div><small className="sub">Baru</small></div>
+        <div className="card"><div className="stat-num">{feedback.filter((f) => f.status === "Ditinjau").length}</div><small className="sub">Ditinjau</small></div>
+        <div className="card"><div className="stat-num">{feedback.filter((f) => f.status === "Selesai").length}</div><small className="sub">Selesai</small></div>
+      </div>
+      <div className="admin-filter">
+        <div className="searchbox" style={{ display: "flex", maxWidth: 420 }}>
+          <Search size={17} aria-hidden />
+          <input
+            aria-label="Cari feedback"
+            placeholder="Cari nama peserta, course, isi feedback…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <label className="flabel" htmlFor="feedback-status-filter">Filter status</label>
+        <select
+          id="feedback-status-filter"
+          className="field"
+          style={{ width: "auto", margin: 0 }}
+          value={status}
+          onChange={(e) => setStatusFilter(e.target.value)}
+        >
+          <option value="semua">Semua status</option>
+          <option value="Baru">Baru</option>
+          <option value="Ditinjau">Ditinjau</option>
+          <option value="Selesai">Selesai</option>
+        </select>
+      </div>
+      {filtered.length === 0 ? (
+        <div className="card empty">
+          <b>Belum ada feedback peserta</b>
+          Saran dan masukan peserta course akan muncul di sini.
+        </div>
+      ) : (
+        filtered.map((f) => (
+          <article key={f.id} className="card" style={{ marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <b>{f.authorName}</b>
+              <span className="pill">{f.courseTitle ?? "Umum (tanpa course)"}</span>
+              <span className="pill gray">{f.category}</span>
+              <span className={`pill${f.status === "Selesai" ? "" : " amber"}`}>{f.status.toUpperCase()}</span>
+              <small className="sub">{f.authorEmail} • {fmtDateTime(f.createdAt)}</small>
+            </div>
+            <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, marginBottom: 0 }}>{f.body}</p>
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              {(["Baru", "Ditinjau", "Selesai"] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className={`btn small ${f.status === s ? "primary" : "outline"}`}
+                  disabled={setStatus.isPending}
+                  onClick={() => setStatus.mutate({ feedbackId: f.id, status: s })}
+                  aria-label={`Tandai feedback ${f.id} sebagai ${s}`}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </article>
+        ))
+      )}
+    </section>
+  );
+}
+
+// ---------- 5. Kalender Plan ----------
+
+function CalendarTab({
+  calendar, liveSessions, token, showToast,
+}: {
+  calendar: Dashboard["calendar"];
+  liveSessions: Dashboard["liveSessions"];
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const today = todayJakartaKey();
+  const [cursor, setCursor] = useState(() => today.slice(0, 7)); // YYYY-MM
+  const [selected, setSelected] = useState(today);
+  const [title, setTitle] = useState("");
+  const [eventDate, setEventDate] = useState(today);
+  const [startTime, setStartTime] = useState("");
+  const [description, setDescription] = useState("");
+  const [formError, setFormError] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const invalidate = () => void queryClient.invalidateQueries();
+  const createEvent = useMutation({
+    mutationFn: () => api.adminCreateEvent({ token, title, eventDate, startTime, description }),
+    onSuccess: () => {
+      setTitle(""); setDescription(""); setStartTime(""); setFormError("");
+      invalidate();
+      showToast("Agenda resmi ditambahkan ke kalender plan.");
+    },
+    onError: (e) => setFormError(errText(e)),
+  });
+  const decide = useMutation({
+    mutationFn: (v: { eventId: number; decision: "disetujui" | "ditolak" }) =>
+      api.decideProposal({ token, ...v }),
+    onSuccess: (_res, v) => {
+      invalidate();
+      showToast(v.decision === "disetujui"
+        ? "Pengajuan disetujui dan menjadi agenda resmi."
+        : "Pengajuan ditolak.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+  const remove = useMutation({
+    mutationFn: (eventId: number) => api.deleteCalendarEvent({ token, eventId }),
+    onSuccess: () => {
+      setConfirmDeleteId(null);
+      invalidate();
+      showToast("Kegiatan dihapus dari kalender.");
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const [cy = 1970, cm = 1] = cursor.split("-").map(Number);
+  const firstKey = `${cursor}-01`;
+  const firstDow = (new Date(`${firstKey}T12:00:00Z`).getUTCDay() + 6) % 7;
+  const daysInMonth = new Date(Date.UTC(cy, cm, 0)).getUTCDate();
+  const cells: Array<string | null> = [
+    ...Array.from({ length: firstDow }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) =>
+      `${cursor}-${String(i + 1).padStart(2, "0")}`),
+  ];
+  const moveMonth = (delta: number) => {
+    const d = new Date(Date.UTC(cy, cm - 1 + delta, 1));
+    setCursor(d.toISOString().slice(0, 7));
+  };
+  const visible = calendar.filter((e) => e.status !== "ditolak");
+  const byDate = new Map<string, typeof visible>();
+  for (const e of visible) {
+    const arr = byDate.get(e.eventDate) ?? [];
+    arr.push(e);
+    byDate.set(e.eventDate, arr);
+  }
+  const selectedEvents = calendar.filter((e) => e.eventDate === selected);
+  const pending = calendar.filter((e) => e.status === "pengajuan");
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) { setFormError("Isi nama agenda."); return; }
+    if (!eventDate) { setFormError("Pilih tanggal agenda."); return; }
+    setFormError("");
+    createEvent.mutate();
+  };
+
+  return (
+    <section>
+      <div className="grid4">
+        <div className="card"><div className="stat-num">{calendar.filter((e) => e.status === "disetujui").length}</div><small className="sub">Agenda resmi</small></div>
+        <div className="card"><div className="stat-num">{pending.length}</div><small className="sub">Pengajuan menunggu keputusan</small></div>
+        <div className="card"><div className="stat-num">{calendar.filter((e) => e.status === "ditolak").length}</div><small className="sub">Pengajuan ditolak</small></div>
+        <div className="card"><div className="stat-num">{liveSessions.length}</div><small className="sub">Jadwal live class</small></div>
+      </div>
+
+      <div className="card" style={{ marginTop: 18 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <h2 style={{ margin: 0, fontSize: 21, flex: 1 }}>
+            {MONTHS_ID[cm - 1]} {cy}
+          </h2>
+          <button type="button" className="btn outline small" onClick={() => moveMonth(-1)}
+            aria-label="Bulan sebelumnya"><ChevronLeft size={16} /> Sebelumnya</button>
+          <button type="button" className="btn outline small"
+            onClick={() => { setCursor(today.slice(0, 7)); setSelected(today); }}>
+            Hari Ini
+          </button>
+          <button type="button" className="btn outline small" onClick={() => moveMonth(1)}
+            aria-label="Bulan berikutnya">Berikutnya <ChevronRight size={16} /></button>
+        </div>
+        <p className="sub" style={{ fontSize: 13 }}>
+          <span className="pill">AGENDA RESMI</span>{" "}
+          <span className="pill amber">PENGAJUAN</span>{" "}
+          Ketuk tanggal untuk melihat kegiatannya.
+        </p>
+        <div className="calendar-grid" role="grid" aria-label={`Kalender ${MONTHS_ID[cm - 1]} ${cy}`}>
+          {["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((d) => (
+            <div key={d} className="calendar-dow">{d}</div>
+          ))}
+          {cells.map((key, i) =>
+            key === null ? (
+              <div key={`empty-${i}`} className="calendar-cell empty-cell" />
+            ) : (
+              <button
+                key={key}
+                type="button"
+                className={`calendar-cell${key === today ? " today" : ""}${key === selected ? " selected" : ""}`}
+                onClick={() => setSelected(key)}
+                aria-label={`${labelDayKey(key)}${(byDate.get(key) ?? []).length ? `, ${(byDate.get(key) ?? []).length} kegiatan` : ""}`}
+                aria-pressed={key === selected}
+              >
+                <span className="calendar-day">{Number(key.slice(8, 10))}</span>
+                {(byDate.get(key) ?? []).slice(0, 3).map((e) => (
+                  <span key={e.id} className={`calendar-chip${e.status === "pengajuan" ? " pending" : ""}`}>
+                    {e.status === "pengajuan" ? "Pengajuan: " : ""}{e.title}
+                  </span>
+                ))}
+                {(byDate.get(key) ?? []).length > 3 && (
+                  <span className="calendar-chip more">+{(byDate.get(key) ?? []).length - 3} lainnya</span>
+                )}
+              </button>
+            ),
+          )}
+        </div>
+        <h3 style={{ marginBottom: 4 }}>{labelDayKey(selected)}</h3>
+        {selectedEvents.length === 0 ? (
+          <p className="sub" style={{ fontSize: 14 }}>Tidak ada kegiatan pada tanggal ini.</p>
+        ) : (
+          selectedEvents.map((e) => (
+            <div key={e.id} className="lesson-row">
+              <div style={{ flex: 1 }}>
+                <b>{e.title}</b>{" "}
+                <span className={`pill${e.status === "disetujui" ? "" : e.status === "pengajuan" ? " amber" : " gray"}`}>
+                  {e.status === "disetujui" ? "AGENDA RESMI" : e.status.toUpperCase()}
+                </span>
+                <div className="sub" style={{ fontSize: 13.5 }}>
+                  {e.startTime ? `${e.startTime} WIB • ` : ""}Pengaju: {e.proposerName || "—"}
+                  {e.proposerContact ? ` • ${e.proposerContact}` : ""}
+                </div>
+                {e.description && <div style={{ fontSize: 14, whiteSpace: "pre-wrap" }}>{e.description}</div>}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <h2 className="admin-h2">Pengajuan Kegiatan Pelatihan</h2>
+      {pending.length === 0 ? (
+        <div className="card empty">
+          <b>Tidak ada pengajuan menunggu</b>
+          Pengajuan dari form “Ajukan Kegiatan Pelatihan” di halaman Live Class akan muncul di sini.
+        </div>
+      ) : (
+        pending.map((e) => (
+          <article key={e.id} className="card" style={{ marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <b>{e.title}</b>
+              <span className="pill amber">PENGAJUAN</span>
+              <small className="sub">
+                {labelDayKey(e.eventDate)}{e.startTime ? ` • ${e.startTime} WIB` : ""} • diajukan {fmtDate(e.createdAt)}
+              </small>
+            </div>
+            <p className="sub" style={{ fontSize: 14, margin: "8px 0 0" }}>
+              Pengaju: <b>{e.proposerName}</b>{e.proposerContact ? ` • ${e.proposerContact}` : ""}
+            </p>
+            {e.description && <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}>{e.description}</p>}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+              <button type="button" className="btn primary small" disabled={decide.isPending}
+                onClick={() => decide.mutate({ eventId: e.id, decision: "disetujui" })}
+                aria-label={`Setujui pengajuan ${e.title}`}>
+                <Check size={15} /> Setujui
+              </button>
+              <button type="button" className="btn danger-soft small" disabled={decide.isPending}
+                onClick={() => decide.mutate({ eventId: e.id, decision: "ditolak" })}
+                aria-label={`Tolak pengajuan ${e.title}`}>
+                <X size={15} /> Tolak
+              </button>
+            </div>
+          </article>
+        ))
+      )}
+
+      <div className="grid" style={{ alignItems: "start" }}>
+        <form className="card" onSubmit={onSubmit}>
+          <h3 style={{ marginTop: 0 }}><Plus size={18} style={{ verticalAlign: -3 }} /> Tambah Agenda Resmi</h3>
+          <label className="flabel" htmlFor="agenda-title">Nama agenda</label>
+          <input id="agenda-title" className="field" value={title} {...FIELDS.adminCreateEvent.title}
+            onChange={(e) => setTitle(e.target.value)} placeholder="Contoh: Workshop Excel untuk HRD" />
+          <div className="form-2col">
+            <div>
+              <label className="flabel" htmlFor="agenda-date">Tanggal</label>
+              <input id="agenda-date" type="date" className="field" value={eventDate}
+                onChange={(e) => setEventDate(e.target.value)} />
+            </div>
+            <div>
+              <label className="flabel" htmlFor="agenda-time">Jam mulai (WIB, opsional)</label>
+              <input id="agenda-time" type="time" className="field" value={startTime}
+                onChange={(e) => setStartTime(e.target.value)} />
+            </div>
+          </div>
+          <label className="flabel" htmlFor="agenda-desc">Deskripsi</label>
+          <textarea id="agenda-desc" className="field" style={{ height: 90 }} value={description}
+            {...FIELDS.adminCreateEvent.description}
+            onChange={(e) => setDescription(e.target.value)} placeholder="Keterangan agenda…" />
+          {formError && <div className="form-error" role="alert">{formError}</div>}
+          <button type="submit" className="btn primary" disabled={createEvent.isPending}>
+            <Plus size={16} /> {createEvent.isPending ? "Menyimpan…" : "Tambah Agenda"}
+          </button>
+        </form>
+
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Jadwal Live Class</h3>
+          <p className="sub" style={{ fontSize: 13.5 }}>
+            Sesi live yang sudah ada; jadwalnya berupa label, belum bertanggal kalender.
+          </p>
+          {liveSessions.length === 0 ? (
+            <p className="sub">Belum ada jadwal live class.</p>
+          ) : (
+            liveSessions.map((s) => (
+              <div key={s.id} className="lesson-row">
+                <div style={{ flex: 1 }}>
+                  <span className="pill">{s.kind} • {s.scheduleLabel}</span>
+                  <div style={{ marginTop: 6 }}><b>{s.title}</b></div>
+                  <div className="sub" style={{ fontSize: 13.5 }}>
+                    {s.description} • {s.registeredCount} peserta terdaftar
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      <h2 className="admin-h2">Semua Kegiatan di Kalender</h2>
+      {calendar.length === 0 ? (
+        <div className="card empty"><b>Kalender masih kosong</b>Tambah agenda resmi atau tunggu pengajuan kegiatan masuk.</div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr><th>Tanggal</th><th>Kegiatan</th><th>Pengaju</th><th>Status</th><th>Aksi</th></tr>
+            </thead>
+            <tbody>
+              {calendar.map((e) => (
+                <tr key={e.id}>
+                  <td>{labelDayKey(e.eventDate)}{e.startTime ? <><br /><small className="sub">{e.startTime} WIB</small></> : null}</td>
+                  <td><b>{e.title}</b>{e.description ? <><br /><small className="sub">{e.description}</small></> : null}</td>
+                  <td>{e.proposerName || "—"}{e.proposerContact ? <><br /><small className="sub">{e.proposerContact}</small></> : null}</td>
+                  <td>
+                    <span className={`pill${e.status === "disetujui" ? "" : e.status === "pengajuan" ? " amber" : " gray"}`}>
+                      {e.status === "disetujui" ? "AGENDA RESMI" : e.status.toUpperCase()}
+                    </span>
+                  </td>
+                  <td>
+                    {confirmDeleteId === e.id ? (
+                      <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                        <button type="button" className="btn danger-soft small" disabled={remove.isPending}
+                          onClick={() => remove.mutate(e.id)} aria-label={`Konfirmasi hapus ${e.title}`}>
+                          Ya, hapus
+                        </button>
+                        <button type="button" className="btn outline small"
+                          onClick={() => setConfirmDeleteId(null)}>Batal</button>
+                      </span>
+                    ) : (
+                      <button type="button" className="btn outline small"
+                        onClick={() => setConfirmDeleteId(e.id)} aria-label={`Hapus kegiatan ${e.title}`}>
+                        <Trash2 size={14} /> Hapus
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- 6. Kode Referral ----------
+
+function ReferralTab({
+  codes, members, token, showToast,
+}: {
+  codes: ReferralCode[];
+  members: Dashboard["members"];
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState<ReferralCode | null>(null);
+  const [kind, setKind] = useState<"personal" | "event">("event");
+  const [code, setCode] = useState("");
+  const [ownerUserId, setOwnerUserId] = useState<number | "">("");
+  const [eventName, setEventName] = useState("");
+  const [description, setDescription] = useState("");
+  const [active, setActive] = useState(true);
+  const [formError, setFormError] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [kindFilter, setKindFilter] = useState("semua");
+
+  const invalidate = () => void queryClient.invalidateQueries();
+  const resetForm = () => {
+    setEditing(null); setKind("event"); setCode(""); setOwnerUserId("");
+    setEventName(""); setDescription(""); setActive(true); setFormError("");
+  };
+  const create = useMutation({
+    mutationFn: () =>
+      api.createReferralCode({
+        token, kind, code: code.trim().toUpperCase(),
+        ownerUserId: kind === "personal" && ownerUserId !== "" ? ownerUserId : null,
+        eventName: kind === "event" ? eventName : "",
+        description,
+      }),
+    onSuccess: (res) => { resetForm(); invalidate(); showToast(res.message); },
+    onError: (e) => setFormError(errText(e)),
+  });
+  const update = useMutation({
+    mutationFn: () =>
+      api.updateReferralCode({
+        token, id: editing?.id ?? 0, kind, code: code.trim().toUpperCase(),
+        ownerUserId: kind === "personal" && ownerUserId !== "" ? ownerUserId : null,
+        eventName: kind === "event" ? eventName : "",
+        description, active,
+      }),
+    onSuccess: () => { resetForm(); invalidate(); showToast("Kode referral diperbarui."); },
+    onError: (e) => setFormError(errText(e)),
+  });
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deleteReferralCode({ token, id }),
+    onSuccess: (res) => { setConfirmDeleteId(null); invalidate(); showToast(res.message); },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  const startEdit = (c: ReferralCode) => {
+    setEditing(c);
+    setKind(c.kind === "personal" ? "personal" : "event");
+    setCode(c.code);
+    setOwnerUserId(c.ownerUserId ?? "");
+    setEventName(c.eventName);
+    setDescription(c.description);
+    setActive(c.active);
+    setFormError("");
+  };
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!code.trim()) { setFormError("Isi kode referral custom."); return; }
+    if (kind === "personal" && ownerUserId === "") {
+      setFormError("Pilih anggota pemilik kode referral pribadi.");
+      return;
+    }
+    if (kind === "event" && !eventName.trim()) {
+      setFormError("Isi nama event untuk kode referral event.");
+      return;
+    }
+    setFormError("");
+    if (editing) update.mutate();
+    else create.mutate();
+  };
+
+  const filtered = codes.filter((c) => kindFilter === "semua" || c.kind === kindFilter);
+  const totalUsage = codes.reduce((s, c) => s + c.usageCount, 0);
+
+  return (
+    <section>
+      <div className="grid4">
+        <div className="card"><div className="stat-num">{codes.filter((c) => c.kind === "personal").length}</div><small className="sub">Kode referral pribadi</small></div>
+        <div className="card"><div className="stat-num">{codes.filter((c) => c.kind === "event").length}</div><small className="sub">Kode referral event</small></div>
+        <div className="card"><div className="stat-num">{totalUsage}</div><small className="sub">Total pemakaian kode</small></div>
+        <div className="card"><div className="stat-num">{codes.filter((c) => c.active).length}</div><small className="sub">Kode aktif</small></div>
+      </div>
+      <p className="sub" style={{ fontSize: 13.5 }}>
+        Kode dipakai saat pendaftaran akun baru. Membuat kode pribadi untuk anggota yang sudah
+        punya kode akan mengganti kodenya. Menghapus kode pribadi memberi anggota itu kode
+        otomatis baru.
+      </p>
+
+      <form className="card" style={{ marginTop: 16 }} onSubmit={onSubmit}>
+        <h3 style={{ marginTop: 0 }}>
+          {editing ? `Edit Kode Referral ${editing.code}` : "Buat Kode Referral Custom"}
+        </h3>
+        <div className="form-2col">
+          <div>
+            <label className="flabel" htmlFor="ref-kind">Jenis referral</label>
+            <select id="ref-kind" className="field" value={kind}
+              onChange={(e) => setKind(e.target.value as "personal" | "event")}>
+              <option value="personal">Referral pribadi (per anggota)</option>
+              <option value="event">Referral event (per acara)</option>
+            </select>
+          </div>
+          <div>
+            <label className="flabel" htmlFor="ref-code">Kode custom</label>
+            <input id="ref-code" className="field" value={code} {...FIELDS.createReferralCode.code}
+              onChange={(e) => setCode(e.target.value.toUpperCase())}
+              placeholder="Contoh: KEI-WEBINAR2026" />
+          </div>
+        </div>
+        {kind === "personal" ? (
+          <>
+            <label className="flabel" htmlFor="ref-owner">Anggota pemilik kode</label>
+            <select id="ref-owner" className="field" value={ownerUserId}
+              onChange={(e) => setOwnerUserId(e.target.value === "" ? "" : Number(e.target.value))}>
+              <option value="">Pilih anggota…</option>
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({m.email}) — kode sekarang {m.referralCode}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <>
+            <label className="flabel" htmlFor="ref-event">Nama event</label>
+            <input id="ref-event" className="field" value={eventName} {...FIELDS.createReferralCode.eventName}
+              onChange={(e) => setEventName(e.target.value)}
+              placeholder="Contoh: Webinar Excel untuk Jobseeker" />
+          </>
+        )}
+        <label className="flabel" htmlFor="ref-desc">Deskripsi (opsional)</label>
+        <input id="ref-desc" className="field" value={description} {...FIELDS.createReferralCode.description}
+          onChange={(e) => setDescription(e.target.value)} placeholder="Keterangan kode ini…" />
+        {editing && (
+          <label style={{ display: "flex", gap: 9, alignItems: "center", margin: "4px 0 12px", fontWeight: 700, fontSize: 14 }}>
+            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)}
+              style={{ width: 19, height: 19, accentColor: "var(--accent)" }} />
+            Kode aktif (bisa dipakai saat pendaftaran)
+          </label>
+        )}
+        {formError && <div className="form-error" role="alert">{formError}</div>}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="submit" className="btn primary" disabled={create.isPending || update.isPending}>
+            {editing ? <><Pencil size={15} /> Simpan Perubahan</> : <><Plus size={15} /> Buat Kode Referral</>}
+          </button>
+          {editing && (
+            <button type="button" className="btn outline" onClick={resetForm}>Batal Edit</button>
+          )}
+        </div>
+      </form>
+
+      <div className="admin-filter">
+        <label className="flabel" htmlFor="ref-kind-filter">Filter jenis</label>
+        <select id="ref-kind-filter" className="field" style={{ width: "auto", margin: 0 }}
+          value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
+          <option value="semua">Semua jenis</option>
+          <option value="personal">Referral pribadi</option>
+          <option value="event">Referral event</option>
+        </select>
+        <span className="sub" style={{ fontSize: 13.5 }}>
+          Menampilkan {filtered.length} dari {codes.length} kode.
+        </span>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="card empty"><b>Belum ada kode referral</b>Buat kode pribadi atau event dengan form di atas.</div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr>
+                <th>Kode</th><th>Jenis</th><th>Pemilik / Event</th><th>Deskripsi</th>
+                <th>Pemakaian</th><th>Status</th><th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((c) => (
+                <tr key={c.id}>
+                  <td><code style={{ fontWeight: 900 }}>{c.code}</code></td>
+                  <td>
+                    <span className={`pill${c.kind === "event" ? " amber" : ""}`}>
+                      {c.kind === "personal" ? "PRIBADI" : "EVENT"}
+                    </span>
+                  </td>
+                  <td>{c.kind === "personal" ? (c.ownerName || "—") : (c.eventName || "—")}</td>
+                  <td>{c.description || "—"}</td>
+                  <td><b>{c.usageCount}</b> orang</td>
+                  <td>
+                    <span className={`pill${c.active ? "" : " gray"}`}>
+                      {c.active ? "AKTIF" : "NONAKTIF"}
+                    </span>
+                  </td>
+                  <td>
+                    {confirmDeleteId === c.id ? (
+                      <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                        <button type="button" className="btn danger-soft small" disabled={remove.isPending}
+                          onClick={() => remove.mutate(c.id)}
+                          aria-label={`Konfirmasi hapus kode ${c.code}`}>
+                          Ya, hapus
+                        </button>
+                        <button type="button" className="btn outline small"
+                          onClick={() => setConfirmDeleteId(null)}>Batal</button>
+                      </span>
+                    ) : (
+                      <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                        <button type="button" className="btn outline small" onClick={() => startEdit(c)}
+                          aria-label={`Edit kode referral ${c.code}`}>
+                          <Pencil size={14} /> Edit
+                        </button>
+                        <button type="button" className="btn outline small"
+                          onClick={() => setConfirmDeleteId(c.id)}
+                          aria-label={`Hapus kode referral ${c.code}`}>
+                          <Trash2 size={14} /> Hapus
+                        </button>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- 7. Mentor & Poin Kredensial ----------
+
+function MentorTab({
+  mentors, requests, token, showToast,
+}: {
+  mentors: Dashboard["mentors"];
+  requests: Dashboard["mentorRequests"];
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const assign = useMutation({
+    mutationFn: (v: { requestId: number; decision: "tetapkan" | "tolak" }) =>
+      api.assignMentorRequest({ token, ...v }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries();
+      showToast(res.message);
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+  const waitingAdmin = requests.filter(
+    (r) => r.status === "Disetujui mentor — menunggu penetapan admin",
+  );
+  const statusPill = (status: string) =>
+    status === "Ditetapkan admin" ? "" : status.startsWith("Ditolak") ? " gray" : " amber";
+  return (
+    <section>
+      <p className="sub" style={{ fontSize: 13.5 }}>
+        Alur pilih mentor: member mengajukan → mentor menyetujui → admin menetapkan
+        (mendelegasikan) peserta ke mentor. Mentor mendapat poin kredensial +10 setiap
+        peserta ditetapkan kepadanya dan +25 setiap peserta binaannya menyelesaikan
+        sebuah course.
+      </p>
+      <div className="grid4">
+        <div className="card"><div className="stat-num">{mentors.length}</div><small className="sub">Mentor &amp; admin di Mentor Pool</small></div>
+        <div className="card"><div className="stat-num">{waitingAdmin.length}</div><small className="sub">Menunggu penetapan admin</small></div>
+        <div className="card"><div className="stat-num">{requests.filter((r) => r.status === "Ditetapkan admin").length}</div><small className="sub">Peserta sudah ditetapkan</small></div>
+        <div className="card"><div className="stat-num">{mentors.reduce((sum, m) => sum + m.credentialPoints, 0).toLocaleString("id-ID")}</div><small className="sub">Total poin kredensial mentor</small></div>
+      </div>
+
+      <h2 className="admin-h2">Antrian Penetapan Peserta</h2>
+      {waitingAdmin.length === 0 ? (
+        <div className="card empty">
+          <b>Tidak ada yang menunggu penetapan</b>
+          Peserta yang sudah disetujui mentornya akan muncul di sini untuk ditetapkan admin.
+        </div>
+      ) : (
+        waitingAdmin.map((r) => (
+          <article key={r.id} className="card" style={{ marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <b>{r.menteeName}</b>
+              <span className="pill amber">{r.status.toUpperCase()}</span>
+              <small className="sub">{r.menteeEmail} • diajukan {fmtDate(r.createdAt)}</small>
+            </div>
+            <p className="sub" style={{ fontSize: 14, margin: "8px 0 0" }}>
+              Mentor pilihan: <b>{r.mentorName}</b> (sudah menyetujui)
+            </p>
+            {r.note && <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}>{r.note}</p>}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+              <button type="button" className="btn primary small" disabled={assign.isPending}
+                onClick={() => assign.mutate({ requestId: r.id, decision: "tetapkan" })}
+                aria-label={`Tetapkan ${r.menteeName} ke mentor ${r.mentorName}`}>
+                <Check size={15} /> Tetapkan ke Mentor
+              </button>
+              <button type="button" className="btn danger-soft small" disabled={assign.isPending}
+                onClick={() => assign.mutate({ requestId: r.id, decision: "tolak" })}
+                aria-label={`Tolak penetapan ${r.menteeName}`}>
+                <X size={15} /> Tolak
+              </button>
+            </div>
+          </article>
+        ))
+      )}
+
+      <h2 className="admin-h2">Mentor &amp; Poin Kredensial</h2>
+      {mentors.length === 0 ? (
+        <div className="card empty"><b>Belum ada mentor</b>Mentor akan muncul di sini.</div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr>
+                <th>Mentor</th><th>Keahlian</th><th>Kota</th><th>Role</th>
+                <th>Peserta Binaan</th><th>Poin Kredensial</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...mentors]
+                .sort((a, b) => b.credentialPoints - a.credentialPoints)
+                .map((m) => (
+                  <tr key={m.id}>
+                    <td>
+                      <b>{m.name}</b>
+                      {m.isExample && <span className="pill amber" style={{ marginLeft: 6 }}>CONTOH</span>}
+                      <br /><small className="sub">{m.email}</small>
+                    </td>
+                    <td>{m.headline || "—"}</td>
+                    <td>{m.city || "—"}</td>
+                    <td><span className="pill">{roleLabel(m.role).toUpperCase()}</span></td>
+                    <td>{m.menteeCount} orang</td>
+                    <td><b>{m.credentialPoints.toLocaleString("id-ID")} poin</b></td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2 className="admin-h2">Semua Pengajuan Mentor</h2>
+      {requests.length === 0 ? (
+        <div className="card empty">
+          <b>Belum ada pengajuan mentor</b>
+          Member memilih mentor dari halaman Mentor Pool.
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain">
+            <thead>
+              <tr><th>Peserta</th><th>Mentor Pilihan</th><th>Tanggal</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {requests.map((r) => (
+                <tr key={r.id}>
+                  <td><b>{r.menteeName}</b><br /><small className="sub">{r.menteeEmail}</small></td>
+                  <td>{r.mentorName}{r.note ? <><br /><small className="sub">{r.note}</small></> : null}</td>
+                  <td>{fmtDate(r.createdAt)}</td>
+                  <td><span className={`pill${statusPill(r.status)}`}>{r.status.toUpperCase()}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -13,7 +13,9 @@ export const users = sqliteTable("users", {
   city: text("city").notNull().default(""),
   referralCode: text("referral_code").notNull().unique(),
   referredBy: integer("referred_by"),
+  referredCode: text("referred_code").notNull().default(""),
   points: integer("points").notNull().default(0),
+  credentialPoints: integer("credential_points").notNull().default(0),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });
 
@@ -121,6 +123,7 @@ export const voucherClaims = sqliteTable("voucher_claims", {
 export const feedback = sqliteTable("feedback", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
+  courseId: integer("course_id"),
   category: text("category").notNull(),
   body: text("body").notNull(),
   status: text("status").notNull().default("Baru"),
@@ -132,7 +135,9 @@ export const mentorRequests = sqliteTable("mentor_requests", {
   userId: integer("user_id").notNull(),
   mentorId: integer("mentor_id").notNull(),
   note: text("note").notNull().default(""),
-  status: text("status").notNull().default("Terkirim"),
+  status: text("status").notNull().default("Menunggu persetujuan mentor"),
+  mentorDecidedAt: ts("mentor_decided_at"),
+  adminDecidedAt: ts("admin_decided_at"),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });
 
@@ -178,4 +183,42 @@ export const certificates = sqliteTable("certificates", {
   code: text("code").notNull().unique(),
   score: integer("score").notNull(),
   issuedAt: ts("issued_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const calendarEvents = sqliteTable("calendar_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  eventDate: text("event_date").notNull(),
+  startTime: text("start_time").notNull().default(""),
+  status: text("status", { enum: ["pengajuan", "disetujui", "ditolak"] })
+    .notNull()
+    .default("pengajuan"),
+  proposerName: text("proposer_name").notNull().default(""),
+  proposerContact: text("proposer_contact").notNull().default(""),
+  submittedBy: integer("submitted_by"),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+  decidedAt: ts("decided_at"),
+});
+
+export const referralCodes = sqliteTable("referral_codes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  code: text("code").notNull().unique(),
+  kind: text("kind", { enum: ["personal", "event"] }).notNull().default("personal"),
+  ownerUserId: integer("owner_user_id"),
+  eventName: text("event_name").notNull().default(""),
+  description: text("description").notNull().default(""),
+  active: integer("active").notNull().default(1),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const credentialPointEvents = sqliteTable("credential_point_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  mentorId: integer("mentor_id").notNull(),
+  menteeId: integer("mentee_id").notNull(),
+  courseId: integer("course_id"),
+  requestId: integer("request_id"),
+  kind: text("kind", { enum: ["penetapan_peserta", "peserta_selesai_course"] }).notNull(),
+  points: integer("points").notNull(),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });

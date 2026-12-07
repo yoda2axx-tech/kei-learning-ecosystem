@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-Award, BookOpen, Building2, Flame, Gift, GraduationCap, Heart, Home,
+Award, BarChart3, BookOpen, Building2, CalendarDays, Flame, Gift, GraduationCap, Heart, Home,
 Lock, LogOut, Menu, MessageCircle, MessagesSquare, Pencil, PlayCircle, Plus,
 RotateCcw, Search, Send, ShieldCheck, ShoppingCart, Sparkles, Ticket, Trash2,
 Trophy, Users, Video, X,
@@ -10,6 +10,7 @@ import { api, type ApiResponse } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import logoKei from "./assets/logo-kei.png";
+import { AdminDashboardPage } from "./AdminDashboard";
 import coverFundamental from "./assets/course-fundamental.jpg";
 import coverWork from "./assets/course-work.jpg";
 import coverHrd from "./assets/course-hrd.webp";
@@ -21,7 +22,7 @@ const FIELDS = actionFields<typeof Actions>();
 
 type Page =
   | "home" | "learning" | "community" | "chat" | "live" | "voucher"
-  | "referral" | "cert" | "feedback" | "mentor" | "corporate" | "strategy";
+  | "referral" | "cert" | "feedback" | "mentor" | "corporate" | "strategy" | "admin";
 
 type Me = ApiResponse<typeof api, "me">;
 type User = NonNullable<Me["user"]>;
@@ -201,6 +202,7 @@ export function App() {
           {user?.role === "admin" && (
             <>
               <div className="navlabel">Khusus Admin</div>
+              {navItem("admin", "Dashboard Admin", <BarChart3 size={18} />)}
               {navItem("strategy", "KEI Strategy", <ShieldCheck size={18} />)}
             </>
           )}
@@ -338,6 +340,18 @@ export function App() {
         )}
         {page === "corporate" && (
           <CorporatePage token={token} showToast={showToast} go={go} />
+        )}
+        {page === "admin" && user?.role === "admin" && (
+          <AdminDashboardPage token={token} showToast={showToast} />
+        )}
+        {page === "admin" && user?.role !== "admin" && (
+          <main className="page">
+            <div className="card lock-screen">
+              <div className="lock-ic-big"><ShieldCheck size={30} /></div>
+              <h1 className="title" style={{ fontSize: 26 }}>Khusus admin KEI</h1>
+              <p className="sub">Dashboard admin hanya bisa dibuka akun admin.</p>
+            </div>
+          </main>
         )}
         {page === "strategy" && user?.role === "admin" && (
           <StrategyPage token={token} showToast={showToast} />
@@ -1382,7 +1396,136 @@ function LivePage({
           ))}
         </div>
       )}
+
+      <h2 style={{ marginTop: 38, fontSize: 24 }}>
+        <CalendarDays size={22} style={{ verticalAlign: -3 }} /> Agenda KEI
+      </h2>
+      <p className="sub">Kegiatan pelatihan yang sudah disetujui admin KEI.</p>
+      {(live.data?.agenda ?? []).length === 0 ? (
+        <div className="card empty" style={{ marginTop: 14 }}>
+          <b>Belum ada agenda resmi</b>
+          Agenda yang disetujui akan tampil di sini. Kamu juga bisa mengajukan kegiatan di bawah.
+        </div>
+      ) : (
+        <div className="grid">
+          {(live.data?.agenda ?? []).map((a) => (
+            <article key={a.id} className="card">
+              <span className="pill">
+                {fmtDate(`${a.eventDate}T12:00:00`)}
+                {a.startTime ? ` • ${a.startTime} WIB` : ""}
+              </span>
+              <h3 style={{ margin: "12px 0 6px", fontSize: 19 }}>{a.title}</h3>
+              {a.description && <p className="sub" style={{ fontSize: 14 }}>{a.description}</p>}
+              {a.proposerName && (
+                <p className="sub" style={{ fontSize: 13 }}>Pengaju: {a.proposerName}</p>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+
+      <TrainingProposalForm token={token} user={user} showToast={showToast} />
     </main>
+  );
+}
+
+function TrainingProposalForm({
+  token, user, showToast,
+}: {
+  token: string;
+  user: User | null;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [proposerName, setProposerName] = useState("");
+  const [proposerContact, setProposerContact] = useState("");
+  const [title, setTitle] = useState("");
+  const [eventDate, setEventDate] = useState("");
+  const [startTime, setStartTime] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState("");
+  const submit = useMutation({
+    mutationFn: () =>
+      api.submitTrainingProposal({
+        token,
+        proposerName: proposerName.trim() || user?.name || "",
+        proposerContact,
+        title,
+        eventDate,
+        startTime,
+        description,
+      }),
+    onSuccess: (res) => {
+      setTitle(""); setEventDate(""); setStartTime(""); setDescription("");
+      setProposerContact(""); setError("");
+      setSent(res.message);
+      void queryClient.invalidateQueries();
+      showToast(res.message);
+    },
+    onError: (e) => setError(errText(e)),
+  });
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!proposerName.trim() && !user) { setError("Isi nama pengaju."); return; }
+    if (!title.trim()) { setError("Isi nama kegiatan."); return; }
+    if (!eventDate) { setError("Pilih tanggal kegiatan."); return; }
+    if (!description.trim()) { setError("Isi deskripsi kegiatan."); return; }
+    setError(""); setSent("");
+    submit.mutate();
+  };
+  return (
+    <form className="card" style={{ marginTop: 34, maxWidth: 860 }} onSubmit={onSubmit}>
+      <h2 style={{ marginTop: 0, fontSize: 23 }}>Ajukan Kegiatan Pelatihan</h2>
+      <p className="sub" style={{ fontSize: 14 }}>
+        Siapa saja bisa mengajukan kegiatan pelatihan ke KEI, tanpa harus punya akun.
+        Pengajuanmu tampil di kalender plan admin dengan tanda “pengajuan”; setelah
+        disetujui admin, kegiatanmu menjadi agenda resmi KEI.
+      </p>
+      <div className="form-2col">
+        <div>
+          <label className="flabel" htmlFor="proposal-name">Nama pengaju</label>
+          <input id="proposal-name" className="field" value={proposerName}
+            {...FIELDS.submitTrainingProposal.proposerName}
+            onChange={(e) => setProposerName(e.target.value)}
+            placeholder={user ? user.name : "Nama kamu / komunitasmu"} />
+        </div>
+        <div>
+          <label className="flabel" htmlFor="proposal-contact">Kontak (opsional)</label>
+          <input id="proposal-contact" className="field" value={proposerContact}
+            {...FIELDS.submitTrainingProposal.proposerContact}
+            onChange={(e) => setProposerContact(e.target.value)}
+            placeholder="WhatsApp / email" />
+        </div>
+      </div>
+      <label className="flabel" htmlFor="proposal-title">Nama kegiatan</label>
+      <input id="proposal-title" className="field" value={title}
+        {...FIELDS.submitTrainingProposal.title}
+        onChange={(e) => setTitle(e.target.value)}
+        placeholder="Contoh: Pelatihan Excel untuk UMKM" />
+      <div className="form-2col">
+        <div>
+          <label className="flabel" htmlFor="proposal-date">Tanggal kegiatan</label>
+          <input id="proposal-date" type="date" className="field" value={eventDate}
+            onChange={(e) => setEventDate(e.target.value)} />
+        </div>
+        <div>
+          <label className="flabel" htmlFor="proposal-time">Jam mulai (WIB, opsional)</label>
+          <input id="proposal-time" type="time" className="field" value={startTime}
+            onChange={(e) => setStartTime(e.target.value)} />
+        </div>
+      </div>
+      <label className="flabel" htmlFor="proposal-desc">Deskripsi kegiatan</label>
+      <textarea id="proposal-desc" className="field" style={{ height: 110 }} value={description}
+        {...FIELDS.submitTrainingProposal.description}
+        onChange={(e) => setDescription(e.target.value)}
+        placeholder="Ceritakan kegiatan, peserta, dan kebutuhan pelatihannya…" />
+      {error && <div className="form-error" role="alert">{error}</div>}
+      {sent && <div className="form-ok" role="status">{sent}</div>}
+      <button type="submit" className="btn primary" disabled={submit.isPending}>
+        <Send size={16} /> {submit.isPending ? "Mengirim…" : "Kirim Pengajuan Kegiatan"}
+      </button>
+    </form>
   );
 }
 
@@ -1754,7 +1897,14 @@ function FeedbackPage({
 }) {
   const queryClient = useQueryClient();
   const [category, setCategory] = useState(FEEDBACK_CATEGORIES[0] ?? "Kurikulum");
+  const [courseId, setCourseId] = useState<number | "">("");
   const [body, setBody] = useState("");
+  const catalog = useQuery({
+    queryKey: ["catalog", token],
+    queryFn: () => api.getCatalog({ token }),
+    enabled: Boolean(user),
+  });
+  const myCourses = (catalog.data?.courses ?? []).filter((c) => c.enrolled);
   const [error, setError] = useState("");
   const list = useQuery({
     queryKey: ["feedback", token],
@@ -1762,7 +1912,7 @@ function FeedbackPage({
     enabled: Boolean(user),
   });
   const submit = useMutation({
-    mutationFn: () => api.submitFeedback({ token, category, body }),
+    mutationFn: () => api.submitFeedback({ token, category, courseId: courseId === "" ? null : courseId, body }),
     onSuccess: () => {
       setBody("");
       void queryClient.invalidateQueries();
@@ -1787,6 +1937,12 @@ function FeedbackPage({
       {user ? (
         <>
           <div className="card" style={{ maxWidth: 800, marginTop: 20 }}>
+            <label className="flabel" htmlFor="fb-course">Course yang diikuti (opsional)</label>
+            <select id="fb-course" className="field" value={courseId}
+              onChange={(e) => setCourseId(e.target.value === "" ? "" : Number(e.target.value))}>
+              <option value="">Umum (tanpa course)</option>
+              {myCourses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+            </select>
             <label className="flabel" htmlFor="fb-category">Kategori</label>
             <select id="fb-category" className="field" value={category}
               onChange={(e) => setCategory(e.target.value)}>
@@ -1820,7 +1976,8 @@ function FeedbackPage({
             (list.data?.items ?? []).map((f) => (
               <article key={f.id} className="card" style={{ maxWidth: 800, marginTop: 12 }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                  <span className="pill">{f.category}</span>
+                  <span className="pill">{f.courseTitle ?? "Umum (tanpa course)"}</span>
+                  <span className="pill gray">{f.category}</span>
                   <span className={`pill${f.status === "Selesai" ? "" : " amber"}`}>{f.status.toUpperCase()}</span>
                   <small className="sub">
                     {list.data?.isAdmin ? `${f.authorName} • ` : ""}{fmtDateTime(f.createdAt)}
@@ -1872,12 +2029,23 @@ function MentorPage({
   go: (p: Page) => void;
 }) {
   const queryClient = useQueryClient();
+  const [note, setNote] = useState("");
   const data = useQuery({ queryKey: ["mentors", token], queryFn: () => api.mentors({ token }) });
   const request = useMutation({
-    mutationFn: (mentorId: number) => api.requestMentor({ token, mentorId, note: "" }),
-    onSuccess: () => {
+    mutationFn: (mentorId: number) => api.requestMentor({ token, mentorId, note }),
+    onSuccess: (res) => {
+      setNote("");
       void queryClient.invalidateQueries();
-      showToast("Permintaan mentoring terkirim.");
+      showToast(res.message);
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+  const decide = useMutation({
+    mutationFn: (v: { requestId: number; decision: "setujui" | "tolak" }) =>
+      api.decideMentorRequest({ token, ...v }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries();
+      showToast(res.message);
     },
     onError: (e) => showToast(errText(e)),
   });
@@ -1889,14 +2057,52 @@ function MentorPage({
     },
     onError: (e) => showToast(errText(e)),
   });
+  const statusPill = (status: string) =>
+    status === "Ditetapkan admin"
+      ? ""
+      : status.startsWith("Ditolak")
+        ? " gray"
+        : " amber";
+  const hasActiveRequest = (data.data?.myRequests ?? []).some((r) =>
+    [
+      "Menunggu persetujuan mentor",
+      "Disetujui mentor — menunggu penetapan admin",
+      "Ditetapkan admin",
+    ].includes(r.status),
+  );
 
   return (
     <main className="page">
       <div className="eyebrow">Talent Pool</div>
       <h1 className="title">Temukan mentor.</h1>
       <p className="sub">
-        Direktori mentor KEI berdasarkan keahlian dan kota. Member juga dapat mendaftar menjadi mentor.
+        Setiap member bebas memilih mentornya masing-masing. Alurnya: kamu mengajukan
+        permintaan → mentor menyetujui atau menolak → admin menetapkan (mendelegasikan)
+        kamu ke mentor tersebut. Mentor mendapat poin kredensial +10 setiap peserta
+        ditetapkan kepadanya dan +25 setiap peserta binaannya menyelesaikan sebuah course.
       </p>
+      {user && user.role !== "member" && (
+        <div className="card" style={{ marginTop: 16, maxWidth: 520 }}>
+          <small className="sub">Poin kredensial kamu sebagai mentor</small>
+          <div className="stat-num">
+            {(data.data?.myCredentialPoints ?? user.credentialPoints).toLocaleString("id-ID")} poin
+          </div>
+        </div>
+      )}
+      {user && !hasActiveRequest && (
+        <div style={{ maxWidth: 640, marginTop: 18 }}>
+          <label className="flabel" htmlFor="mentor-note">Catatan untuk mentor (opsional)</label>
+          <textarea
+            id="mentor-note"
+            className="field"
+            style={{ height: 72 }}
+            value={note}
+            {...FIELDS.requestMentor.note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Contoh: Saya ingin dibimbing PivotTable untuk laporan kerja."
+          />
+        </div>
+      )}
       {data.isPending ? (
         <p className="sub" style={{ marginTop: 20 }}>Memuat direktori mentor…</p>
       ) : (
@@ -1907,18 +2113,31 @@ function MentorPage({
                 <div className="avatar" aria-hidden>{initials(m.name)}</div>
                 <div>
                   <b>{m.name}</b> <span className="pill">{roleLabel(m.role)}</span>
+                  {m.isExample && <span className="pill amber" style={{ marginLeft: 6 }}>MENTOR CONTOH</span>}
                   <br />
                   <small>{[m.headline, m.city].filter(Boolean).join(" • ") || "Mentor KEI"}</small>
                 </div>
               </div>
-              <div style={{ marginTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <p className="sub" style={{ fontSize: 14, margin: "14px 0 0" }}>
+                Poin kredensial: <b>{m.credentialPoints.toLocaleString("id-ID")} poin</b>
+                <br />
+                Peserta binaan: <b>{m.menteeCount} orang</b>
+              </p>
+              {m.myStatus && (
+                <p style={{ margin: "10px 0 0" }}>
+                  <span className={`pill${statusPill(m.myStatus)}`}>{m.myStatus.toUpperCase()}</span>
+                </p>
+              )}
+              <div style={{ marginTop: "auto", paddingTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {m.isMe ? (
                   <span className="pill">INI KAMU</span>
                 ) : user ? (
                   <>
-                    <button type="button" className="btn primary small" disabled={request.isPending}
-                      onClick={() => request.mutate(m.id)} aria-label={`Minta mentoring ke ${m.name}`}>
-                      Request Mentor
+                    <button type="button" className="btn primary small"
+                      disabled={request.isPending || hasActiveRequest}
+                      onClick={() => request.mutate(m.id)}
+                      aria-label={`Pilih ${m.name} sebagai mentor`}>
+                      Pilih Mentor
                     </button>
                     <button type="button" className="btn outline small" onClick={() => go("chat")}
                       aria-label={`Kirim pesan ke ${m.name}`}>
@@ -1927,8 +2146,8 @@ function MentorPage({
                   </>
                 ) : (
                   <button type="button" className="btn primary small" onClick={() => openAuth("register")}
-                    aria-label={`Daftar akun untuk mentoring dengan ${m.name}`}>
-                    Daftar untuk Mentoring
+                    aria-label={`Daftar akun untuk memilih mentor ${m.name}`}>
+                    Daftar untuk Memilih Mentor
                   </button>
                 )}
               </div>
@@ -1937,7 +2156,8 @@ function MentorPage({
           <div className="card">
             <h3 style={{ marginTop: 0 }}><Sparkles size={18} style={{ verticalAlign: -3 }} /> Jadi Mentor KEI</h3>
             <p className="sub" style={{ fontSize: 14 }}>
-              Punya skill Excel dan ingin berkontribusi? Masuk ke talent pool KEI dan dampingi member lain.
+              Punya skill Excel dan ingin berkontribusi? Masuk ke talent pool KEI, dampingi
+              member lain, dan kumpulkan poin kredensial dari peserta binaanmu.
             </p>
             {user?.role === "member" ? (
               <button type="button" className="btn outline" disabled={become.isPending}
@@ -1954,18 +2174,53 @@ function MentorPage({
           </div>
         </div>
       )}
+
+      {(data.data?.incomingRequests ?? []).length > 0 && (
+        <>
+          <h2 style={{ marginTop: 34, fontSize: 22 }}>Permintaan peserta ke kamu</h2>
+          <p className="sub" style={{ fontSize: 14 }}>
+            Setujui atau tolak peserta yang memilihmu. Setelah kamu setujui, admin yang
+            menetapkan peserta tersebut kepadamu.
+          </p>
+          {(data.data?.incomingRequests ?? []).map((r) => (
+            <article key={r.id} className="card" style={{ maxWidth: 800, marginTop: 12 }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <b>{r.menteeName}</b>
+                <span className={`pill${statusPill(r.status)}`}>{r.status.toUpperCase()}</span>
+                <small className="sub">{r.menteeEmail} • {fmtDate(r.createdAt)}</small>
+              </div>
+              {r.note && <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}>{r.note}</p>}
+              {r.status === "Menunggu persetujuan mentor" && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                  <button type="button" className="btn primary small" disabled={decide.isPending}
+                    onClick={() => decide.mutate({ requestId: r.id, decision: "setujui" })}
+                    aria-label={`Setujui peserta ${r.menteeName}`}>
+                    Setujui Peserta
+                  </button>
+                  <button type="button" className="btn danger-soft small" disabled={decide.isPending}
+                    onClick={() => decide.mutate({ requestId: r.id, decision: "tolak" })}
+                    aria-label={`Tolak peserta ${r.menteeName}`}>
+                    Tolak
+                  </button>
+                </div>
+              )}
+            </article>
+          ))}
+        </>
+      )}
+
       {(data.data?.myRequests ?? []).length > 0 && (
         <>
-          <h2 style={{ marginTop: 34, fontSize: 22 }}>Permintaan mentoring saya</h2>
+          <h2 style={{ marginTop: 34, fontSize: 22 }}>Pilihan mentor saya</h2>
           <div className="table-wrap" style={{ maxWidth: 800 }}>
             <table className="plain">
               <thead><tr><th>Mentor</th><th>Tanggal</th><th>Status</th></tr></thead>
               <tbody>
-                {(data.data?.myRequests ?? []).map((r, i) => (
-                  <tr key={i}>
-                    <td><b>{r.mentorName}</b></td>
+                {(data.data?.myRequests ?? []).map((r) => (
+                  <tr key={r.id}>
+                    <td><b>{r.mentorName}</b>{r.note ? <><br /><small className="sub">{r.note}</small></> : null}</td>
                     <td>{fmtDate(r.createdAt)}</td>
-                    <td><span className="pill">{r.status.toUpperCase()}</span></td>
+                    <td><span className={`pill${statusPill(r.status)}`}>{r.status.toUpperCase()}</span></td>
                   </tr>
                 ))}
               </tbody>

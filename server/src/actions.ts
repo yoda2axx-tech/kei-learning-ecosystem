@@ -44,6 +44,7 @@ const userShape = z.object({
   city: z.string(),
   referralCode: z.string(),
   points: z.number(),
+  credentialPoints: z.number(),
   createdAt: z.string(),
 });
 
@@ -57,6 +58,7 @@ function pubUser(u: UserRow): z.infer<typeof userShape> {
     city: u.city,
     referralCode: u.referralCode,
     points: u.points,
+    credentialPoints: u.credentialPoints,
     createdAt: u.createdAt.toISOString(),
   };
 }
@@ -495,6 +497,214 @@ const STRATEGY = {
 const tokenField = z.string().max(200).default("");
 const okResponse = z.object({ ok: z.literal(true) });
 
+// Kode referral pribadi lama tersimpan di users.referral_code; salin ke tabel
+// referral_codes (sekali, idempoten) supaya bisa dikelola admin bersama kode event.
+async function ensureReferralCodes(db: Db): Promise<void> {
+  const userRows = await db.select().from(schema.users);
+  const codeRows = await db.select().from(schema.referralCodes);
+  const ownersWithCode = new Set(
+    codeRows.filter((c) => c.kind === "personal" && c.ownerUserId).map((c) => c.ownerUserId),
+  );
+  const taken = new Set(codeRows.map((c) => c.code));
+  for (const u of userRows) {
+    if (ownersWithCode.has(u.id) || taken.has(u.referralCode)) continue;
+    await db.insert(schema.referralCodes).values({
+      code: u.referralCode,
+      kind: "personal",
+      ownerUserId: u.id,
+      active: 1,
+    });
+    taken.add(u.referralCode);
+  }
+}
+
+function normalizeReferralCode(raw: string): string {
+  const code = raw.trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9-]{2,39}$/.test(code))
+    throw new Error("Kode referral 3–40 karakter: huruf, angka, dan tanda hubung (-).");
+  return code;
+}
+
+function assertValidDate(value: string): void {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error("Tanggal tidak valid.");
+  const d = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value)
+    throw new Error("Tanggal tidak valid.");
+}
+
+
+// ---------- mentor contoh & poin kredensial ----------
+
+const MENTOR_STATUS = {
+  waiting: "Menunggu persetujuan mentor",
+  mentorApproved: "Disetujui mentor — menunggu penetapan admin",
+  assigned: "Ditetapkan admin",
+  mentorRejected: "Ditolak mentor",
+  adminRejected: "Ditolak admin",
+} as const;
+
+// Mentor contoh yang diminta admin KEI: akun mentor sungguhan (bisa login dan
+// menyetujui permintaan), poin kredensial mulai 0 dan hanya bertambah dari
+// penetapan peserta / peserta binaan yang menyelesaikan course.
+const EXAMPLE_MENTORS = [
+  {
+    name: "Sari Putri",
+    email: "sari.putri@mentor.kei.example",
+    headline: "Excel Fundamental & Formula",
+    city: "Jakarta",
+    code: "KEI-SARIPUTRI",
+  },
+  {
+    name: "Dimas Saputra",
+    email: "dimas.saputra@mentor.kei.example",
+    headline: "Excel for Work & Dashboard KPI",
+    city: "Bandung",
+    code: "KEI-DIMAS",
+  },
+  {
+    name: "Rina Amelia",
+    email: "rina.amelia@mentor.kei.example",
+    headline: "Data Analysis: PivotTable & Power BI",
+    city: "Surabaya",
+    code: "KEI-RINAAMELIA",
+  },
+  {
+    name: "Budi Santoso",
+    email: "budi.santoso@mentor.kei.example",
+    headline: "Excel untuk HR & Payroll",
+    city: "Yogyakarta",
+    code: "KEI-BUDISANTOSO",
+  },
+];
+const EXAMPLE_MENTOR_PASSWORD = "mentor123";
+
+async function ensureExampleMentors(db: Db): Promise<void> {
+  const existing = await db.select().from(schema.users);
+  // Jangan seed sebelum ada akun pertama (admin bootstrap harus tetap akun pertama).
+  if (existing.length === 0) return;
+  const emails = new Set(existing.map((u) => u.email));
+  const names = new Set(existing.map((u) => u.name.toLowerCase()));
+  const codes = new Set(existing.map((u) => u.referralCode));
+  for (const m of EXAMPLE_MENTORS) {
+    if (emails.has(m.email)) continue;
+    // Mentor yang sudah terdaftar manual (mis. Sari Putri / Dimas) dipertahankan.
+    const firstName = (m.name.split(" ")[0] ?? "").toLowerCase();
+    if (names.has(m.name.toLowerCase())) continue;
+    if (
+      (firstName === "sari" || firstName === "dimas") &&
+      existing.some((u) => u.name.toLowerCase().startsWith(firstName))
+    )
+      continue;
+    let code = m.code;
+    if (codes.has(code)) code = `${m.code}${randomHex(2).toUpperCase()}`;
+    const salt = randomHex(16);
+    const inserted = await db
+      .insert(schema.users)
+      .values({
+        name: m.name,
+        email: m.email,
+        passwordHash: await hashPassword(EXAMPLE_MENTOR_PASSWORD, salt),
+        salt,
+        role: "mentor",
+        headline: m.headline,
+        city: m.city,
+        referralCode: code,
+      })
+      .returning({ id: schema.users.id });
+    const id = inserted[0]?.id;
+    if (id) {
+      await db.insert(schema.referralCodes).values({
+        code,
+        kind: "personal",
+        ownerUserId: id,
+        active: 1,
+      });
+    }
+    codes.add(code);
+  }
+}
+
+async function awardCredentialPoints(
+  db: Db,
+  mentorId: number,
+  menteeId: number,
+  kind: "penetapan_peserta" | "peserta_selesai_course",
+  points: number,
+  courseId: number | null,
+  requestId: number | null,
+): Promise<boolean> {
+  const existing = await db
+    .select()
+    .from(schema.credentialPointEvents)
+    .where(
+      and(
+        eq(schema.credentialPointEvents.mentorId, mentorId),
+        eq(schema.credentialPointEvents.menteeId, menteeId),
+        eq(schema.credentialPointEvents.kind, kind),
+      ),
+    );
+  const duplicate = existing.some((e) =>
+    kind === "penetapan_peserta"
+      ? e.requestId === requestId
+      : e.courseId === courseId,
+  );
+  if (duplicate) return false;
+  await db.insert(schema.credentialPointEvents).values({
+    mentorId,
+    menteeId,
+    courseId,
+    requestId,
+    kind,
+    points,
+  });
+  const mentorRows = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.id, mentorId))
+    .limit(1);
+  const mentor = mentorRows[0];
+  if (mentor) {
+    await db
+      .update(schema.users)
+      .set({ credentialPoints: mentor.credentialPoints + points })
+      .where(eq(schema.users.id, mentorId));
+  }
+  return true;
+}
+
+// +25 poin kredensial untuk setiap course yang sudah diselesaikan peserta binaan
+// dan belum pernah diberi poin.
+async function awardCompletedCoursePoints(
+  db: Db,
+  mentorId: number,
+  menteeId: number,
+): Promise<number> {
+  const enrollmentRows = await db
+    .select()
+    .from(schema.enrollments)
+    .where(eq(schema.enrollments.userId, menteeId));
+  if (enrollmentRows.length === 0) return 0;
+  const lessonRows = await db.select().from(schema.lessons);
+  const progressRows = await db
+    .select()
+    .from(schema.lessonProgress)
+    .where(eq(schema.lessonProgress.userId, menteeId));
+  const done = new Set(progressRows.map((p) => p.lessonId));
+  let awarded = 0;
+  for (const enrollment of enrollmentRows) {
+    const lessonIds = lessonRows
+      .filter((l) => l.courseId === enrollment.courseId)
+      .map((l) => l.id);
+    if (lessonIds.length === 0) continue;
+    if (!lessonIds.every((id) => done.has(id))) continue;
+    const ok = await awardCredentialPoints(
+      db, mentorId, menteeId, "peserta_selesai_course", 25, enrollment.courseId, null,
+    );
+    if (ok) awarded += 25;
+  }
+  return awarded;
+}
+
 export const Actions = {
   seedCatalog: defineAction({
     description: "Mengisi katalog awal KEI (6 kursus, materi, live class, voucher sambutan) bila database masih kosong.",
@@ -532,14 +742,31 @@ export const Actions = {
       const all = await db.select({ id: schema.users.id }).from(schema.users).limit(1);
       const isFirst = all.length === 0;
       let referredBy: number | null = null;
+      let referredCode = "";
       if (args.referralCode) {
-        const ref = await db
+        await ensureReferralCodes(db);
+        const wanted = args.referralCode.trim().toUpperCase();
+        const codeRows = await db
           .select()
-          .from(schema.users)
-          .where(eq(schema.users.referralCode, args.referralCode.toUpperCase()))
+          .from(schema.referralCodes)
+          .where(eq(schema.referralCodes.code, wanted))
           .limit(1);
-        if (!ref[0]) throw new Error("Kode referral tidak ditemukan. Kosongkan bila tidak punya.");
-        referredBy = ref[0].id;
+        const codeRow = codeRows[0];
+        if (codeRow) {
+          if (codeRow.active !== 1)
+            throw new Error("Kode referral ini sudah tidak aktif. Kosongkan bila tidak punya kode lain.");
+          referredCode = codeRow.code;
+          referredBy = codeRow.kind === "personal" ? codeRow.ownerUserId : null;
+        } else {
+          const ref = await db
+            .select()
+            .from(schema.users)
+            .where(eq(schema.users.referralCode, wanted))
+            .limit(1);
+          if (!ref[0]) throw new Error("Kode referral tidak ditemukan. Kosongkan bila tidak punya.");
+          referredBy = ref[0].id;
+          referredCode = ref[0].referralCode;
+        }
       }
       const salt = randomHex(16);
       const base =
@@ -570,10 +797,17 @@ export const Actions = {
           city: args.city,
           referralCode: code,
           referredBy,
+          referredCode,
         })
         .returning();
       const user = inserted[0];
       if (!user) throw new Error("Pendaftaran gagal, coba lagi.");
+      await db.insert(schema.referralCodes).values({
+        code: user.referralCode,
+        kind: "personal",
+        ownerUserId: user.id,
+        active: 1,
+      });
       if (referredBy) {
         const refRows = await db.select().from(schema.users).where(eq(schema.users.id, referredBy)).limit(1);
         const refUser = refRows[0];
@@ -953,6 +1187,21 @@ export const Actions = {
             .update(schema.users)
             .set({ points: user.points + 10 })
             .where(eq(schema.users.id, user.id));
+          // Mentor binaan mendapat +25 poin kredensial bila course ini tuntas.
+          const assigned = await db
+            .select()
+            .from(schema.mentorRequests)
+            .where(
+              and(
+                eq(schema.mentorRequests.userId, user.id),
+                eq(schema.mentorRequests.status, MENTOR_STATUS.assigned),
+              ),
+            )
+            .orderBy(desc(schema.mentorRequests.id))
+            .limit(1);
+          if (assigned[0]) {
+            await awardCompletedCoursePoints(db, assigned[0].mentorId, user.id);
+          }
         }
       } else {
         await db
@@ -1262,6 +1511,16 @@ export const Actions = {
           registeredByMe: z.boolean(),
         }),
       ),
+      agenda: z.array(
+        z.object({
+          id: z.number(),
+          title: z.string(),
+          description: z.string(),
+          eventDate: z.string(),
+          startTime: z.string(),
+          proposerName: z.string(),
+        }),
+      ),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -1272,7 +1531,20 @@ export const Actions = {
         .from(schema.liveSessions)
         .orderBy(asc(schema.liveSessions.sort));
       const regs = await db.select().from(schema.liveRegistrations);
+      const agendaRows = await db
+        .select()
+        .from(schema.calendarEvents)
+        .where(eq(schema.calendarEvents.status, "disetujui"))
+        .orderBy(asc(schema.calendarEvents.eventDate), asc(schema.calendarEvents.id));
       return {
+        agenda: agendaRows.map((e) => ({
+          id: e.id,
+          title: e.title,
+          description: e.description,
+          eventDate: e.eventDate,
+          startTime: e.startTime,
+          proposerName: e.proposerName,
+        })),
         sessions: sessionRows.map((s) => ({
           id: s.id,
           title: s.title,
@@ -1408,6 +1680,7 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(db, args.token);
+      await ensureReferralCodes(db);
       const referred = await db
         .select()
         .from(schema.users)
@@ -1430,6 +1703,7 @@ export const Actions = {
         z.object({
           id: z.number(),
           authorName: z.string(),
+          courseTitle: z.string().nullable(),
           category: z.string(),
           body: z.string(),
           status: z.string(),
@@ -1455,11 +1729,14 @@ export const Actions = {
           ? await db.select().from(schema.users).where(inArray(schema.users.id, authorIds))
           : [];
       const byId = new Map(authors.map((a) => [a.id, a.name]));
+      const courseRows = await db.select().from(schema.courses);
+      const courseById = new Map(courseRows.map((c) => [c.id, c.title]));
       return {
         isAdmin: user.role === "admin",
         items: rows.map((r) => ({
           id: r.id,
           authorName: byId.get(r.userId) ?? "Member KEI",
+          courseTitle: r.courseId ? (courseById.get(r.courseId) ?? null) : null,
           category: r.category,
           body: r.body,
           status: r.status,
@@ -1474,14 +1751,24 @@ export const Actions = {
     request: z.object({
       token: tokenField,
       category: z.string().trim().min(1).max(60),
+      courseId: z.number().int().positive().nullable().default(null),
       body: z.string().trim().min(1, "Tulis feedback terlebih dahulu.").max(2000),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(db, args.token);
+      if (args.courseId) {
+        const courseRows = await db
+          .select({ id: schema.courses.id })
+          .from(schema.courses)
+          .where(eq(schema.courses.id, args.courseId))
+          .limit(1);
+        if (courseRows.length === 0) throw new Error("Course tidak ditemukan.");
+      }
       await db.insert(schema.feedback).values({
         userId: user.id,
+        courseId: args.courseId,
         category: args.category,
         body: args.body,
       });
@@ -1511,7 +1798,8 @@ export const Actions = {
   }),
 
   mentors: defineAction({
-    description: "Direktori mentor KEI dari akun berperan mentor/admin dan permintaan mentoring pengguna.",
+    description:
+      "Mentor Pool KEI: direktori mentor beserta keahlian dan poin kredensial, status pilihan mentor saya, dan permintaan masuk untuk mentor.",
     request: z.object({ token: tokenField }),
     response: z.object({
       mentors: z.array(
@@ -1522,34 +1810,55 @@ export const Actions = {
           city: z.string(),
           role: z.string(),
           isMe: z.boolean(),
+          isExample: z.boolean(),
+          credentialPoints: z.number(),
+          menteeCount: z.number(),
+          myStatus: z.string(),
         }),
       ),
       myRequests: z.array(
-        z.object({ mentorName: z.string(), status: z.string(), createdAt: z.string() }),
+        z.object({
+          id: z.number(),
+          mentorName: z.string(),
+          status: z.string(),
+          note: z.string(),
+          createdAt: z.string(),
+        }),
       ),
+      incomingRequests: z.array(
+        z.object({
+          id: z.number(),
+          menteeName: z.string(),
+          menteeEmail: z.string(),
+          status: z.string(),
+          note: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+      myCredentialPoints: z.number(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      await ensureExampleMentors(db);
       const user = await userFromToken(db, args.token);
       const mentorRows = await db
         .select()
         .from(schema.users)
         .where(or(eq(schema.users.role, "mentor"), eq(schema.users.role, "admin")))
         .orderBy(asc(schema.users.name));
-      let myRequests: Array<{ mentorName: string; status: string; createdAt: string }> = [];
-      if (user) {
-        const reqs = await db
-          .select()
-          .from(schema.mentorRequests)
-          .where(eq(schema.mentorRequests.userId, user.id))
-          .orderBy(desc(schema.mentorRequests.id));
-        const byId = new Map(mentorRows.map((m) => [m.id, m.name]));
-        myRequests = reqs.map((r) => ({
-          mentorName: byId.get(r.mentorId) ?? "Mentor KEI",
-          status: r.status,
-          createdAt: r.createdAt.toISOString(),
-        }));
-      }
+      const allRequests = await db
+        .select()
+        .from(schema.mentorRequests)
+        .orderBy(desc(schema.mentorRequests.id));
+      const allUsers = await db.select().from(schema.users);
+      const userById = new Map(allUsers.map((u) => [u.id, u]));
+      const normalizeStatus = (status: string) =>
+        status === "Terkirim" ? MENTOR_STATUS.waiting : status;
+      const myReqs = user ? allRequests.filter((r) => r.userId === user.id) : [];
+      const incoming =
+        user && user.role !== "member"
+          ? allRequests.filter((r) => r.mentorId === user.id)
+          : [];
       return {
         mentors: mentorRows.map((m) => ({
           id: m.id,
@@ -1558,31 +1867,169 @@ export const Actions = {
           city: m.city,
           role: m.role,
           isMe: user?.id === m.id,
+          isExample: m.email.endsWith("@mentor.kei.example"),
+          credentialPoints: m.credentialPoints,
+          menteeCount: allRequests.filter(
+            (r) => r.mentorId === m.id && r.status === MENTOR_STATUS.assigned,
+          ).length,
+          myStatus: normalizeStatus(
+            myReqs.find((r) => r.mentorId === m.id)?.status ?? "",
+          ),
         })),
-        myRequests,
+        myRequests: myReqs.map((r) => ({
+          id: r.id,
+          mentorName: userById.get(r.mentorId)?.name ?? "Mentor KEI",
+          status: normalizeStatus(r.status),
+          note: r.note,
+          createdAt: r.createdAt.toISOString(),
+        })),
+        incomingRequests: incoming.map((r) => ({
+          id: r.id,
+          menteeName: userById.get(r.userId)?.name ?? "Member KEI",
+          menteeEmail: userById.get(r.userId)?.email ?? "",
+          status: normalizeStatus(r.status),
+          note: r.note,
+          createdAt: r.createdAt.toISOString(),
+        })),
+        myCredentialPoints: user?.credentialPoints ?? 0,
       };
     },
   }),
 
   requestMentor: defineAction({
-    description: "Mengirim permintaan mentoring ke seorang mentor KEI.",
+    description:
+      "Member memilih mentor: mengirim permintaan yang menunggu persetujuan mentor lalu penetapan admin.",
     request: z.object({
       token: tokenField,
       mentorId: z.number().int().positive(),
       note: z.string().trim().max(500).default(""),
     }),
-    response: okResponse,
-    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(db, args.token);
-      if (args.mentorId === user.id) throw new Error("Tidak bisa meminta mentoring ke diri sendiri.");
+      if (args.mentorId === user.id) throw new Error("Tidak bisa memilih diri sendiri sebagai mentor.");
+      const mentorRows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.mentorId))
+        .limit(1);
+      const mentor = mentorRows[0];
+      if (!mentor || (mentor.role !== "mentor" && mentor.role !== "admin"))
+        throw new Error("Mentor tidak ditemukan.");
+      const mine = await db
+        .select()
+        .from(schema.mentorRequests)
+        .where(eq(schema.mentorRequests.userId, user.id))
+        .orderBy(desc(schema.mentorRequests.id));
+      const active = mine.find((r) =>
+        [
+          "Terkirim",
+          MENTOR_STATUS.waiting,
+          MENTOR_STATUS.mentorApproved,
+          MENTOR_STATUS.assigned,
+        ].includes(r.status),
+      );
+      if (active) {
+        if (active.status === MENTOR_STATUS.assigned)
+          throw new Error("Kamu sudah ditetapkan admin dengan seorang mentor.");
+        throw new Error("Permintaan mentor kamu sebelumnya masih diproses. Tunggu keputusannya dulu.");
+      }
       await db.insert(schema.mentorRequests).values({
         userId: user.id,
         mentorId: args.mentorId,
         note: args.note,
+        status: MENTOR_STATUS.waiting,
       });
       ctx.invalidateQueries();
-      return { ok: true };
+      return {
+        message: `Permintaan terkirim ke ${mentor.name}. Menunggu persetujuan mentor, lalu penetapan admin.`,
+      };
+    },
+  }),
+
+  decideMentorRequest: defineAction({
+    description: "Mentor menyetujui atau menolak permintaan peserta yang memilihnya.",
+    request: z.object({
+      token: tokenField,
+      requestId: z.number().int().positive(),
+      decision: z.enum(["setujui", "tolak"]),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.mentorRequests)
+        .where(eq(schema.mentorRequests.id, args.requestId))
+        .limit(1);
+      const req = rows[0];
+      if (!req) throw new Error("Permintaan mentor tidak ditemukan.");
+      if (req.mentorId !== user.id)
+        throw new Error("Hanya mentor yang dipilih yang bisa menyetujui permintaan ini.");
+      if (req.status !== MENTOR_STATUS.waiting && req.status !== "Terkirim")
+        throw new Error("Permintaan ini sudah diputuskan.");
+      const status =
+        args.decision === "setujui" ? MENTOR_STATUS.mentorApproved : MENTOR_STATUS.mentorRejected;
+      await db
+        .update(schema.mentorRequests)
+        .set({ status, mentorDecidedAt: new Date() })
+        .where(eq(schema.mentorRequests.id, req.id));
+      ctx.invalidateQueries();
+      return {
+        message:
+          args.decision === "setujui"
+            ? "Kamu menyetujui peserta ini. Selanjutnya admin yang menetapkan (mendelegasikan) peserta kepadamu."
+            : "Permintaan peserta ditolak.",
+      };
+    },
+  }),
+
+  assignMentorRequest: defineAction({
+    description:
+      "Admin menetapkan (mendelegasikan) peserta ke mentor yang sudah menyetujui, atau menolaknya; penetapan memberi mentor +10 poin kredensial.",
+    request: z.object({
+      token: tokenField,
+      requestId: z.number().int().positive(),
+      decision: z.enum(["tetapkan", "tolak"]),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.mentorRequests)
+        .where(eq(schema.mentorRequests.id, args.requestId))
+        .limit(1);
+      const req = rows[0];
+      if (!req) throw new Error("Permintaan mentor tidak ditemukan.");
+      if (req.status !== MENTOR_STATUS.mentorApproved)
+        throw new Error("Peserta hanya bisa ditetapkan setelah mentor menyetujuinya.");
+      if (args.decision === "tolak") {
+        await db
+          .update(schema.mentorRequests)
+          .set({ status: MENTOR_STATUS.adminRejected, adminDecidedAt: new Date() })
+          .where(eq(schema.mentorRequests.id, req.id));
+        ctx.invalidateQueries();
+        return { message: "Pengajuan mentor ditolak admin." };
+      }
+      await db
+        .update(schema.mentorRequests)
+        .set({ status: MENTOR_STATUS.assigned, adminDecidedAt: new Date() })
+        .where(eq(schema.mentorRequests.id, req.id));
+      await awardCredentialPoints(
+        db, req.mentorId, req.userId, "penetapan_peserta", 10, null, req.id,
+      );
+      const completionPoints = await awardCompletedCoursePoints(db, req.mentorId, req.userId);
+      ctx.invalidateQueries();
+      return {
+        message:
+          completionPoints > 0
+            ? `Peserta ditetapkan ke mentor. Mentor mendapat +10 poin kredensial penetapan dan +${completionPoints} poin dari course yang sudah diselesaikan peserta.`
+            : "Peserta ditetapkan ke mentor. Mentor mendapat +10 poin kredensial.",
+      };
     },
   }),
 
@@ -2025,6 +2472,667 @@ export const Actions = {
       });
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+  adminDashboard: defineAction({
+    description:
+      "Dashboard admin KEI: rekap penjualan, anggota, penyelesaian course, feedback peserta, kalender plan, dan kode referral — hanya untuk admin.",
+    request: z.object({ token: tokenField }),
+    response: z.object({
+      orders: z.array(
+        z.object({
+          id: z.number(),
+          buyerName: z.string(),
+          buyerEmail: z.string(),
+          courseId: z.number(),
+          courseTitle: z.string(),
+          amount: z.number(),
+          discount: z.number(),
+          voucherCode: z.string(),
+          status: z.string(),
+          createdAt: z.string(),
+          paidAt: z.string().nullable(),
+        }),
+      ),
+      members: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          email: z.string(),
+          role: z.string(),
+          headline: z.string(),
+          city: z.string(),
+          referralCode: z.string(),
+          referredByName: z.string(),
+          referredCode: z.string(),
+          points: z.number(),
+          credentialPoints: z.number(),
+          createdAt: z.string(),
+          enrolledCount: z.number(),
+          paidOrderCount: z.number(),
+          totalSpent: z.number(),
+        }),
+      ),
+      completion: z.array(
+        z.object({
+          courseId: z.number(),
+          courseTitle: z.string(),
+          level: z.string(),
+          lessonCount: z.number(),
+          enrolled: z.number(),
+          completed: z.number(),
+          notCompleted: z.number(),
+        }),
+      ),
+      feedback: z.array(
+        z.object({
+          id: z.number(),
+          authorName: z.string(),
+          authorEmail: z.string(),
+          courseTitle: z.string().nullable(),
+          category: z.string(),
+          body: z.string(),
+          status: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+      calendar: z.array(
+        z.object({
+          id: z.number(),
+          title: z.string(),
+          description: z.string(),
+          eventDate: z.string(),
+          startTime: z.string(),
+          status: z.string(),
+          proposerName: z.string(),
+          proposerContact: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+      liveSessions: z.array(
+        z.object({
+          id: z.number(),
+          title: z.string(),
+          kind: z.string(),
+          scheduleLabel: z.string(),
+          description: z.string(),
+          registeredCount: z.number(),
+        }),
+      ),
+      mentors: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          email: z.string(),
+          headline: z.string(),
+          city: z.string(),
+          role: z.string(),
+          isExample: z.boolean(),
+          credentialPoints: z.number(),
+          menteeCount: z.number(),
+        }),
+      ),
+      mentorRequests: z.array(
+        z.object({
+          id: z.number(),
+          menteeName: z.string(),
+          menteeEmail: z.string(),
+          mentorName: z.string(),
+          status: z.string(),
+          note: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+      referralCodes: z.array(
+        z.object({
+          id: z.number(),
+          code: z.string(),
+          kind: z.string(),
+          ownerUserId: z.number().nullable(),
+          ownerName: z.string(),
+          eventName: z.string(),
+          description: z.string(),
+          active: z.boolean(),
+          usageCount: z.number(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await seedCatalog(db);
+      await ensureExampleMentors(db);
+      await ensureReferralCodes(db);
+      const userRows = await db.select().from(schema.users).orderBy(asc(schema.users.id));
+      const courseRows = await db.select().from(schema.courses).orderBy(asc(schema.courses.sort));
+      const lessonRows = await db.select().from(schema.lessons);
+      const enrollmentRows = await db.select().from(schema.enrollments);
+      const progressRows = await db.select().from(schema.lessonProgress);
+      const orderRows = await db
+        .select()
+        .from(schema.orders)
+        .orderBy(desc(schema.orders.id))
+        .limit(1000);
+      const feedbackRows = await db
+        .select()
+        .from(schema.feedback)
+        .orderBy(desc(schema.feedback.id))
+        .limit(300);
+      const calendarRows = await db
+        .select()
+        .from(schema.calendarEvents)
+        .orderBy(asc(schema.calendarEvents.eventDate), asc(schema.calendarEvents.id));
+      const liveRows = await db.select().from(schema.liveSessions).orderBy(asc(schema.liveSessions.sort));
+      const liveRegs = await db.select().from(schema.liveRegistrations);
+      const mentorRequestRows = await db
+        .select()
+        .from(schema.mentorRequests)
+        .orderBy(desc(schema.mentorRequests.id));
+      const codeRows = await db
+        .select()
+        .from(schema.referralCodes)
+        .orderBy(asc(schema.referralCodes.kind), asc(schema.referralCodes.code));
+      const userById = new Map(userRows.map((u) => [u.id, u]));
+      const courseById = new Map(courseRows.map((c) => [c.id, c]));
+
+      const lessonsByCourse = new Map<number, number[]>();
+      for (const l of lessonRows) {
+        const arr = lessonsByCourse.get(l.courseId) ?? [];
+        arr.push(l.id);
+        lessonsByCourse.set(l.courseId, arr);
+      }
+      const doneByUser = new Map<number, Set<number>>();
+      for (const p of progressRows) {
+        const set = doneByUser.get(p.userId) ?? new Set<number>();
+        set.add(p.lessonId);
+        doneByUser.set(p.userId, set);
+      }
+      const completion = courseRows.map((c) => {
+        const lessonIds = lessonsByCourse.get(c.id) ?? [];
+        const enrolledRows = enrollmentRows.filter((e) => e.courseId === c.id);
+        const completed =
+          lessonIds.length === 0
+            ? 0
+            : enrolledRows.filter((e) => {
+                const done = doneByUser.get(e.userId);
+                return done ? lessonIds.every((id) => done.has(id)) : false;
+              }).length;
+        return {
+          courseId: c.id,
+          courseTitle: c.title,
+          level: c.level,
+          lessonCount: lessonIds.length,
+          enrolled: enrolledRows.length,
+          completed,
+          notCompleted: enrolledRows.length - completed,
+        };
+      });
+
+      return {
+        orders: orderRows.map((o) => ({
+          id: o.id,
+          buyerName: userById.get(o.userId)?.name ?? "Member KEI",
+          buyerEmail: userById.get(o.userId)?.email ?? "",
+          courseId: o.courseId,
+          courseTitle: courseById.get(o.courseId)?.title ?? "Course terhapus",
+          amount: o.amount,
+          discount: o.discount,
+          voucherCode: o.voucherCode,
+          status: o.status,
+          createdAt: o.createdAt.toISOString(),
+          paidAt: o.paidAt ? o.paidAt.toISOString() : null,
+        })),
+        members: userRows.map((u) => {
+          const paid = orderRows.filter((o) => o.userId === u.id && o.status === "lunas");
+          return {
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            headline: u.headline,
+            city: u.city,
+            referralCode: u.referralCode,
+            referredByName: u.referredBy ? (userById.get(u.referredBy)?.name ?? "") : "",
+            referredCode: u.referredCode,
+            points: u.points,
+            credentialPoints: u.credentialPoints,
+            createdAt: u.createdAt.toISOString(),
+            enrolledCount: enrollmentRows.filter((e) => e.userId === u.id).length,
+            paidOrderCount: paid.length,
+            totalSpent: paid.reduce((s, o) => s + o.amount, 0),
+          };
+        }),
+        completion,
+        feedback: feedbackRows.map((f) => ({
+          id: f.id,
+          authorName: userById.get(f.userId)?.name ?? "Member KEI",
+          authorEmail: userById.get(f.userId)?.email ?? "",
+          courseTitle: f.courseId ? (courseById.get(f.courseId)?.title ?? null) : null,
+          category: f.category,
+          body: f.body,
+          status: f.status,
+          createdAt: f.createdAt.toISOString(),
+        })),
+        calendar: calendarRows.map((e) => ({
+          id: e.id,
+          title: e.title,
+          description: e.description,
+          eventDate: e.eventDate,
+          startTime: e.startTime,
+          status: e.status,
+          proposerName: e.proposerName,
+          proposerContact: e.proposerContact,
+          createdAt: e.createdAt.toISOString(),
+        })),
+        liveSessions: liveRows.map((s) => ({
+          id: s.id,
+          title: s.title,
+          kind: s.kind,
+          scheduleLabel: s.scheduleLabel,
+          description: s.description,
+          registeredCount: liveRegs.filter((r) => r.sessionId === s.id).length,
+        })),
+        mentors: userRows
+          .filter((u) => u.role === "mentor" || u.role === "admin")
+          .map((u) => ({
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            headline: u.headline,
+            city: u.city,
+            role: u.role,
+            isExample: u.email.endsWith("@mentor.kei.example"),
+            credentialPoints: u.credentialPoints,
+            menteeCount: mentorRequestRows.filter(
+              (r) => r.mentorId === u.id && r.status === MENTOR_STATUS.assigned,
+            ).length,
+          })),
+        mentorRequests: mentorRequestRows.map((r) => ({
+          id: r.id,
+          menteeName: userById.get(r.userId)?.name ?? "Member KEI",
+          menteeEmail: userById.get(r.userId)?.email ?? "",
+          mentorName: userById.get(r.mentorId)?.name ?? "Mentor KEI",
+          status: r.status === "Terkirim" ? MENTOR_STATUS.waiting : r.status,
+          note: r.note,
+          createdAt: r.createdAt.toISOString(),
+        })),
+        referralCodes: codeRows.map((c) => ({
+          id: c.id,
+          code: c.code,
+          kind: c.kind,
+          ownerUserId: c.ownerUserId,
+          ownerName: c.ownerUserId ? (userById.get(c.ownerUserId)?.name ?? "") : "",
+          eventName: c.eventName,
+          description: c.description,
+          active: c.active === 1,
+          usageCount: userRows.filter(
+            (u) =>
+              u.referredCode === c.code ||
+              (c.kind === "personal" &&
+                c.ownerUserId !== null &&
+                u.referredBy === c.ownerUserId &&
+                !u.referredCode),
+          ).length,
+          createdAt: c.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  submitTrainingProposal: defineAction({
+    description:
+      "Mengajukan kegiatan pelatihan ke KEI (nama pengaju, nama kegiatan, tanggal, deskripsi); tampil di kalender admin sebagai pengajuan.",
+    request: z.object({
+      token: tokenField,
+      proposerName: z.string().trim().min(2, "Isi nama pengaju.").max(80),
+      proposerContact: z.string().trim().max(80).default(""),
+      title: z.string().trim().min(3, "Isi nama kegiatan.").max(140),
+      eventDate: z.string().trim().min(1, "Pilih tanggal kegiatan.").max(10),
+      startTime: z.string().trim().max(5).default(""),
+      description: z.string().trim().min(1, "Isi deskripsi kegiatan.").max(1500),
+    }),
+    response: z.object({ id: z.number(), message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      assertValidDate(args.eventDate);
+      if (args.startTime && !/^\d{2}:\d{2}$/.test(args.startTime))
+        throw new Error("Jam mulai tidak valid.");
+      const user = await userFromToken(db, args.token);
+      const inserted = await db
+        .insert(schema.calendarEvents)
+        .values({
+          title: args.title,
+          description: args.description,
+          eventDate: args.eventDate,
+          startTime: args.startTime,
+          status: "pengajuan",
+          proposerName: args.proposerName,
+          proposerContact: args.proposerContact,
+          submittedBy: user?.id ?? null,
+        })
+        .returning({ id: schema.calendarEvents.id });
+      const id = inserted[0]?.id;
+      if (!id) throw new Error("Pengajuan gagal terkirim, coba lagi.");
+      ctx.invalidateQueries();
+      return {
+        id,
+        message: "Pengajuan kegiatan terkirim. Admin KEI akan meninjau tanggalnya di kalender plan.",
+      };
+    },
+  }),
+
+  adminCreateEvent: defineAction({
+    description: "Admin menambah agenda resmi KEI ke kalender plan.",
+    request: z.object({
+      token: tokenField,
+      title: z.string().trim().min(3, "Isi nama agenda.").max(140),
+      eventDate: z.string().trim().min(1, "Pilih tanggal agenda.").max(10),
+      startTime: z.string().trim().max(5).default(""),
+      description: z.string().trim().max(1500).default(""),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const admin = await requireAdmin(db, args.token);
+      assertValidDate(args.eventDate);
+      if (args.startTime && !/^\d{2}:\d{2}$/.test(args.startTime))
+        throw new Error("Jam mulai tidak valid.");
+      await db.insert(schema.calendarEvents).values({
+        title: args.title,
+        description: args.description,
+        eventDate: args.eventDate,
+        startTime: args.startTime,
+        status: "disetujui",
+        proposerName: admin.name,
+        submittedBy: admin.id,
+        decidedAt: new Date(),
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  decideProposal: defineAction({
+    description: "Admin menyetujui atau menolak pengajuan kegiatan pelatihan di kalender plan.",
+    request: z.object({
+      token: tokenField,
+      eventId: z.number().int().positive(),
+      decision: z.enum(["disetujui", "ditolak"]),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select({ id: schema.calendarEvents.id })
+        .from(schema.calendarEvents)
+        .where(eq(schema.calendarEvents.id, args.eventId))
+        .limit(1);
+      if (rows.length === 0) throw new Error("Kegiatan tidak ditemukan.");
+      await db
+        .update(schema.calendarEvents)
+        .set({ status: args.decision, decidedAt: new Date() })
+        .where(eq(schema.calendarEvents.id, args.eventId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteCalendarEvent: defineAction({
+    description: "Admin menghapus agenda atau pengajuan dari kalender plan.",
+    request: z.object({ token: tokenField, eventId: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await db.delete(schema.calendarEvents).where(eq(schema.calendarEvents.id, args.eventId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  createReferralCode: defineAction({
+    description:
+      "Admin membuat kode referral custom: referral pribadi untuk seorang anggota atau referral event untuk sebuah acara.",
+    request: z.object({
+      token: tokenField,
+      kind: z.enum(["personal", "event"]),
+      code: z.string().trim().min(3, "Kode referral minimal 3 karakter.").max(40),
+      ownerUserId: z.number().int().positive().nullable().default(null),
+      eventName: z.string().trim().max(120).default(""),
+      description: z.string().trim().max(300).default(""),
+    }),
+    response: z.object({ id: z.number(), message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await ensureReferralCodes(db);
+      const code = normalizeReferralCode(args.code);
+      if (args.kind === "personal" && !args.ownerUserId)
+        throw new Error("Pilih anggota pemilik kode referral pribadi.");
+      if (args.kind === "event" && !args.eventName)
+        throw new Error("Isi nama event untuk kode referral event.");
+      const clash = await db
+        .select()
+        .from(schema.referralCodes)
+        .where(eq(schema.referralCodes.code, code))
+        .limit(1);
+      const clashRow = clash[0];
+      if (clashRow && !(args.kind === "personal" && clashRow.ownerUserId === args.ownerUserId))
+        throw new Error("Kode referral ini sudah dipakai. Pilih kode lain.");
+      if (args.kind === "personal" && args.ownerUserId) {
+        const ownerRows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, args.ownerUserId))
+          .limit(1);
+        const owner = ownerRows[0];
+        if (!owner) throw new Error("Anggota pemilik kode tidak ditemukan.");
+        const oldCode = owner.referralCode;
+        const existing = await db
+          .select()
+          .from(schema.referralCodes)
+          .where(
+            and(
+              eq(schema.referralCodes.kind, "personal"),
+              eq(schema.referralCodes.ownerUserId, owner.id),
+            ),
+          )
+          .limit(1);
+        let id: number;
+        if (existing[0]) {
+          await db
+            .update(schema.referralCodes)
+            .set({ code, description: args.description, active: 1 })
+            .where(eq(schema.referralCodes.id, existing[0].id));
+          id = existing[0].id;
+        } else {
+          const inserted = await db
+            .insert(schema.referralCodes)
+            .values({
+              code,
+              kind: "personal",
+              ownerUserId: owner.id,
+              description: args.description,
+              active: 1,
+            })
+            .returning({ id: schema.referralCodes.id });
+          id = inserted[0]?.id ?? 0;
+        }
+        await db
+          .update(schema.users)
+          .set({ referralCode: code })
+          .where(eq(schema.users.id, owner.id));
+        if (oldCode !== code) {
+          await db
+            .update(schema.users)
+            .set({ referredCode: code })
+            .where(eq(schema.users.referredCode, oldCode));
+        }
+        ctx.invalidateQueries();
+        return { id, message: `Kode referral pribadi ${owner.name} sekarang ${code}.` };
+      }
+      const inserted = await db
+        .insert(schema.referralCodes)
+        .values({
+          code,
+          kind: "event",
+          eventName: args.eventName,
+          description: args.description,
+          active: 1,
+        })
+        .returning({ id: schema.referralCodes.id });
+      const id = inserted[0]?.id;
+      if (!id) throw new Error("Kode referral gagal dibuat.");
+      ctx.invalidateQueries();
+      return { id, message: `Kode referral event ${code} berhasil dibuat.` };
+    },
+  }),
+
+  updateReferralCode: defineAction({
+    description: "Admin mengedit kode referral (isi kode custom, pemilik/event, deskripsi, status aktif).",
+    request: z.object({
+      token: tokenField,
+      id: z.number().int().positive(),
+      kind: z.enum(["personal", "event"]),
+      code: z.string().trim().min(3, "Kode referral minimal 3 karakter.").max(40),
+      ownerUserId: z.number().int().positive().nullable().default(null),
+      eventName: z.string().trim().max(120).default(""),
+      description: z.string().trim().max(300).default(""),
+      active: z.boolean().default(true),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      await ensureReferralCodes(db);
+      const code = normalizeReferralCode(args.code);
+      if (args.kind === "personal" && !args.ownerUserId)
+        throw new Error("Pilih anggota pemilik kode referral pribadi.");
+      if (args.kind === "event" && !args.eventName)
+        throw new Error("Isi nama event untuk kode referral event.");
+      const rows = await db
+        .select()
+        .from(schema.referralCodes)
+        .where(eq(schema.referralCodes.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Kode referral tidak ditemukan.");
+      const clash = await db
+        .select({ id: schema.referralCodes.id })
+        .from(schema.referralCodes)
+        .where(and(eq(schema.referralCodes.code, code), ne(schema.referralCodes.id, args.id)))
+        .limit(1);
+      if (clash.length > 0) throw new Error("Kode referral ini sudah dipakai. Pilih kode lain.");
+      if (args.kind === "personal" && args.ownerUserId) {
+        const other = await db
+          .select({ id: schema.referralCodes.id })
+          .from(schema.referralCodes)
+          .where(
+            and(
+              eq(schema.referralCodes.kind, "personal"),
+              eq(schema.referralCodes.ownerUserId, args.ownerUserId),
+              ne(schema.referralCodes.id, args.id),
+            ),
+          )
+          .limit(1);
+        if (other.length > 0)
+          throw new Error("Anggota itu sudah punya kode referral pribadi lain. Edit kode yang itu.");
+        const ownerRows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, args.ownerUserId))
+          .limit(1);
+        if (!ownerRows[0]) throw new Error("Anggota pemilik kode tidak ditemukan.");
+      }
+      const oldCode = row.code;
+      await db
+        .update(schema.referralCodes)
+        .set({
+          code,
+          kind: args.kind,
+          ownerUserId: args.kind === "personal" ? args.ownerUserId : null,
+          eventName: args.kind === "event" ? args.eventName : "",
+          description: args.description,
+          active: args.active ? 1 : 0,
+        })
+        .where(eq(schema.referralCodes.id, args.id));
+      if (args.kind === "personal" && args.ownerUserId) {
+        await db
+          .update(schema.users)
+          .set({ referralCode: code })
+          .where(eq(schema.users.id, args.ownerUserId));
+      }
+      if (oldCode !== code) {
+        await db
+          .update(schema.users)
+          .set({ referredCode: code })
+          .where(eq(schema.users.referredCode, oldCode));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteReferralCode: defineAction({
+    description:
+      "Admin menghapus kode referral; kode pribadi yang dihapus diganti kode otomatis baru untuk anggotanya.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.referralCodes)
+        .where(eq(schema.referralCodes.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Kode referral tidak ditemukan.");
+      await db.delete(schema.referralCodes).where(eq(schema.referralCodes.id, args.id));
+      if (row.kind === "personal" && row.ownerUserId) {
+        const ownerRows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, row.ownerUserId))
+          .limit(1);
+        const owner = ownerRows[0];
+        if (owner && owner.referralCode === row.code) {
+          const base =
+            "KEI-" +
+            owner.name
+              .toUpperCase()
+              .replace(/[^A-Z]/g, "")
+              .slice(0, 8);
+          let fresh = `${base}${randomHex(2).toUpperCase()}`;
+          for (let i = 0; i < 5; i++) {
+            const clash = await db
+              .select({ id: schema.referralCodes.id })
+              .from(schema.referralCodes)
+              .where(eq(schema.referralCodes.code, fresh))
+              .limit(1);
+            if (clash.length === 0) break;
+            fresh = `${base}${randomHex(3).toUpperCase()}`;
+          }
+          await db
+            .update(schema.users)
+            .set({ referralCode: fresh })
+            .where(eq(schema.users.id, owner.id));
+          await db.insert(schema.referralCodes).values({
+            code: fresh,
+            kind: "personal",
+            ownerUserId: owner.id,
+            active: 1,
+          });
+          ctx.invalidateQueries();
+          return {
+            message: `Kode ${row.code} dihapus. ${owner.name} mendapat kode pribadi baru ${fresh}.`,
+          };
+        }
+      }
+      ctx.invalidateQueries();
+      return { message: `Kode referral ${row.code} dihapus.` };
     },
   }),
 } satisfies ActionsModule;
