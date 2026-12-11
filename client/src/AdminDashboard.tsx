@@ -6,6 +6,7 @@ import {
   Users, X,
 } from "lucide-react";
 import { fileToBase64 } from "@hatch/space-sdk/client";
+import { TestimonialAvatar } from "./TestimonialAvatar";
 import { api, type ApiResponse } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -1939,6 +1940,39 @@ function ShowcaseTab({ token, showToast }: { token: string; showToast: (m: strin
     onError: (e) => showToast(errText(e)),
   });
 
+  const setTestimonialPhoto = useMutation({
+    mutationFn: (v: { id: number; photo: { dataBase64: string; mimeType: string } | null }) =>
+      api.setTestimonialPhoto({ token, ...v }),
+    onSuccess: (_res, v) => {
+      refresh();
+      showToast(
+        v.photo
+          ? "Foto pemberi testimoni diganti dan tampil di kartu Beranda."
+          : "Foto unggahan dihapus; kartu kembali menampilkan inisial atau potret contoh bawaan.",
+      );
+    },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  async function onTestimonialPhotoFile(id: number, file: File | undefined) {
+    if (!file) return;
+    const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+    if (!allowed.includes(file.type)) {
+      showToast("Foto harus berupa gambar PNG, JPG, WebP, atau GIF.");
+      return;
+    }
+    if (file.size > 2200000) {
+      showToast("Ukuran foto maksimal sekitar 2 MB. Kecilkan dulu berkasnya, ya.");
+      return;
+    }
+    try {
+      const encoded = await fileToBase64(file);
+      setTestimonialPhoto.mutate({ id, photo: encoded });
+    } catch {
+      showToast("Berkas foto tidak bisa dibaca. Coba pilih gambar lain.");
+    }
+  }
+
   const deleteTestimonial = useMutation({
     mutationFn: (id: number) => api.deleteTestimonial({ token, id }),
     onSuccess: () => {
@@ -2110,6 +2144,11 @@ function ShowcaseTab({ token, showToast }: { token: string; showToast: (m: strin
         testimonials.map((t) => (
           <article key={t.id} className="card" style={{ marginTop: 12 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <TestimonialAvatar
+                displayName={t.displayName}
+                photoUrl={t.photoUrl}
+                exampleKey={t.exampleKey}
+              />
               {t.isExample && (
                 <span className="pill amber">
                   CONTOH · {t.exampleKind === "perusahaan" ? "PERUSAHAAN" : "PERORANGAN"}
@@ -2147,6 +2186,31 @@ function ShowcaseTab({ token, showToast }: { token: string; showToast: (m: strin
                   <><Check size={14} /> Tampilkan di Beranda</>
                 )}
               </button>
+              <label
+                className="btn outline small"
+                style={{ cursor: "pointer" }}
+                aria-label={`Ganti foto testimoni ${t.displayName}`}
+              >
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  aria-label={`Pilih foto baru untuk testimoni ${t.displayName}`}
+                  style={{ display: "none" }}
+                  onChange={(e) => void onTestimonialPhotoFile(t.id, e.target.files?.[0])}
+                />
+                Ganti Foto
+              </label>
+              {t.hasUploadedPhoto && (
+                <button
+                  type="button"
+                  className="btn outline small"
+                  disabled={setTestimonialPhoto.isPending}
+                  onClick={() => setTestimonialPhoto.mutate({ id: t.id, photo: null })}
+                  aria-label={`Hapus foto unggahan testimoni ${t.displayName}`}
+                >
+                  Hapus Foto
+                </button>
+              )}
               {confirmDeleteTestimonialId === t.id ? (
                 <button
                   type="button"

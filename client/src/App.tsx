@@ -11,6 +11,8 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import logoKei from "./assets/logo-kei.png";
 import { AdminDashboardPage } from "./AdminDashboard";
+import { TestimonialAvatar } from "./TestimonialAvatar";
+import { fileToBase64 } from "@hatch/space-sdk/client";
 import coverFundamental from "./assets/course-fundamental.jpg";
 import coverWork from "./assets/course-work.jpg";
 import coverHrd from "./assets/course-hrd.webp";
@@ -1105,7 +1107,11 @@ function HomePage({
                         </div>
                         <p className="testimonial-body">{t.body}</p>
                         <div className="meta" style={{ marginTop: "auto" }}>
-                          <span className="avatar" aria-hidden>{initials(t.displayName)}</span>
+                          <TestimonialAvatar
+                            displayName={t.displayName}
+                            photoUrl={t.photoUrl}
+                            exampleKey={t.exampleKey}
+                          />
                           <span>
                             <b style={{ display: "block", fontSize: 14.5 }}>
                               {t.displayName}{t.authorVerified ? <> <VerifiedBadge size={15} /></> : null}
@@ -1196,6 +1202,8 @@ function TestimonialForm({
   const [nameTouched, setNameTouched] = useState(false);
   const [courseId, setCourseId] = useState<number | "">("");
   const [body, setBody] = useState("");
+  const [photo, setPhoto] = useState<{ dataBase64: string; mimeType: string; fileName: string } | null>(null);
+  const [photoPreview, setPhotoPreview] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -1224,10 +1232,13 @@ function TestimonialForm({
         displayName,
         body,
         courseId: courseId === "" ? null : courseId,
+        photo: photo ? { dataBase64: photo.dataBase64, mimeType: photo.mimeType } : null,
       }),
     onSuccess: () => {
       setBody("");
       setCourseId("");
+      setPhoto(null);
+      setPhotoPreview("");
       void queryClient.invalidateQueries();
       showToast(
         "Testimonimu terkirim. Terima kasih! Testimoni terpilih akan ditampilkan di Beranda.",
@@ -1235,6 +1246,27 @@ function TestimonialForm({
     },
     onError: (e) => setError(errText(e)),
   });
+
+  async function onPhotoFile(file: File | undefined) {
+    if (!file) return;
+    const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+    if (!allowed.includes(file.type)) {
+      setError("Foto harus berupa gambar PNG, JPG, WebP, atau GIF.");
+      return;
+    }
+    if (file.size > 2200000) {
+      setError("Ukuran foto maksimal sekitar 2 MB. Kecilkan dulu berkasnya, ya.");
+      return;
+    }
+    try {
+      const encoded = await fileToBase64(file);
+      setPhoto({ ...encoded, fileName: file.name });
+      setPhotoPreview(URL.createObjectURL(file));
+      setError("");
+    } catch {
+      setError("Berkas foto tidak bisa dibaca. Coba pilih gambar lain.");
+    }
+  }
 
   return (
     <section
@@ -1312,6 +1344,41 @@ function TestimonialForm({
             onChange={(e) => setBody(e.target.value)}
             placeholder="Ceritakan pengalamanmu belajar bersama KEI…"
           />
+          <label className="flabel" htmlFor="testi-photo">Foto kamu (opsional)</label>
+          <input
+            id="testi-photo"
+            className="field"
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            aria-label="Unggah foto pemberi testimoni"
+            onChange={(e) => void onPhotoFile(e.target.files?.[0])}
+          />
+          {photo ? (
+            <div style={{ display: "flex", gap: 12, alignItems: "center", margin: "2px 0 14px", flexWrap: "wrap" }}>
+              {photoPreview && (
+                <img
+                  src={photoPreview}
+                  alt="Pratinjau foto testimoni kamu"
+                  className="testimonial-photo"
+                  style={{ width: 56, height: 56 }}
+                />
+              )}
+              <span className="sub" style={{ fontSize: 13.5 }}>
+                {photo.fileName} — foto ini tampil bulat di samping namamu.
+              </span>
+              <button
+                type="button"
+                className="btn outline small"
+                onClick={() => { setPhoto(null); setPhotoPreview(""); }}
+              >
+                Hapus Pilihan Foto
+              </button>
+            </div>
+          ) : (
+            <p className="sub" style={{ fontSize: 13.5, margin: "2px 0 14px" }}>
+              Tanpa foto, kartu testimonimu menampilkan lingkaran berisi inisial namamu.
+            </p>
+          )}
           {error && <div className="form-error" role="alert">{error}</div>}
           <button type="submit" className="btn primary" disabled={submit.isPending}>
             <Send size={16} /> {submit.isPending ? "Mengirim…" : "Kirim Testimoni"}

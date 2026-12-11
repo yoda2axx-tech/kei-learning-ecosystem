@@ -4848,7 +4848,9 @@ export const Actions = {
           courseTitle: z.string().nullable(),
           isExample: z.boolean(),
           exampleKind: z.string(),
+          exampleKey: z.string().nullable(),
           sourceLabel: z.string(),
+          photoUrl: z.string().nullable(),
           createdAt: z.string(),
         }),
       ),
@@ -4882,9 +4884,8 @@ export const Actions = {
           ? await db.select().from(schema.users).where(inArray(schema.users.id, authorIds))
           : [];
       const verifiedById = new Map(authors.map((a) => [a.id, a.verified === 1]));
-      return {
-        partners,
-        testimonials: featuredRows.map((t) => ({
+      const testimonials = await Promise.all(
+        featuredRows.map(async (t) => ({
           id: t.id,
           displayName: t.displayName,
           authorVerified: verifiedById.get(t.userId) ?? false,
@@ -4892,21 +4893,25 @@ export const Actions = {
           courseTitle: t.courseId ? (courseById.get(t.courseId) ?? null) : null,
           isExample: t.isExample === 1,
           exampleKind: t.exampleKind,
+          exampleKey: t.exampleKey,
           sourceLabel: t.sourceLabel,
+          photoUrl: t.photoBlobKey ? await ctx.blobs.getUrl(t.photoBlobKey) : null,
           createdAt: t.createdAt.toISOString(),
         })),
-      };
+      );
+      return { partners, testimonials };
     },
   }),
 
   submitTestimonial: defineAction({
     description:
-      "Member yang sudah login mengirim testimoni (nama tampil, isi, course opsional); tampil di Beranda hanya setelah dipilih admin.",
+      "Member yang sudah login mengirim testimoni (nama tampil, isi, course dan foto pemberi testimoni opsional); tampil di Beranda hanya setelah dipilih admin.",
     request: z.object({
       token: tokenField,
       displayName: z.string().trim().min(1, "Isi nama tampil terlebih dahulu.").max(80),
       body: z.string().trim().min(1, "Tulis testimonimu terlebih dahulu.").max(1000),
       courseId: z.number().int().positive().nullable().default(null),
+      photo: imageUploadField.nullable().default(null),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -4920,12 +4925,16 @@ export const Actions = {
           .limit(1);
         if (courseRows.length === 0) throw new Error("Course tidak ditemukan.");
       }
+      const photoBlobKey = args.photo
+        ? await storeImageUpload(ctx, "testimonial-photos", args.photo)
+        : null;
       await db.insert(schema.testimonials).values({
         userId: user.id,
         displayName: args.displayName,
         body: args.body,
         courseId: args.courseId,
         featured: 0,
+        photoBlobKey,
       });
       ctx.invalidateQueries();
       return { ok: true };
@@ -4950,7 +4959,10 @@ export const Actions = {
           featured: z.boolean(),
           isExample: z.boolean(),
           exampleKind: z.string(),
+          exampleKey: z.string().nullable(),
           sourceLabel: z.string(),
+          photoUrl: z.string().nullable(),
+          hasUploadedPhoto: z.boolean(),
           createdAt: z.string(),
         }),
       ),
@@ -4982,9 +4994,8 @@ export const Actions = {
       const byId = new Map(authors.map((a) => [a.id, a.name]));
       const courseRows = await db.select().from(schema.courses);
       const courseById = new Map(courseRows.map((c) => [c.id, c.title]));
-      return {
-        partners,
-        testimonials: rows.map((t) => ({
+      const testimonials = await Promise.all(
+        rows.map(async (t) => ({
           id: t.id,
           displayName: t.displayName,
           accountName:
@@ -4994,10 +5005,14 @@ export const Actions = {
           featured: t.featured === 1,
           isExample: t.isExample === 1,
           exampleKind: t.exampleKind,
+          exampleKey: t.exampleKey,
           sourceLabel: t.sourceLabel,
+          photoUrl: t.photoBlobKey ? await ctx.blobs.getUrl(t.photoBlobKey) : null,
+          hasUploadedPhoto: Boolean(t.photoBlobKey),
           createdAt: t.createdAt.toISOString(),
         })),
-      };
+      );
+      return { partners, testimonials };
     },
   }),
 
@@ -5110,13 +5125,64 @@ export const Actions = {
   }),
 
   deleteTestimonial: defineAction({
-    description: "Admin menghapus sebuah testimoni yang masuk.",
+    description: "Admin menghapus sebuah testimoni yang masuk beserta foto pemberi testimoninya.",
     request: z.object({ token: tokenField, id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await requireAdmin(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.testimonials)
+        .where(eq(schema.testimonials.id, args.id))
+        .limit(1);
+      const row = rows[0];
       await db.delete(schema.testimonials).where(eq(schema.testimonials.id, args.id));
+      if (row?.photoBlobKey) {
+        try {
+          await ctx.blobs.delete(row.photoBlobKey);
+        } catch {
+          // Baris sudah terhapus; berkas yatim tidak menghalangi penghapusan.
+        }
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setTestimonialPhoto: defineAction({
+    description:
+      "Admin mengganti foto pemberi testimoni dengan unggahan baru, atau menghapusnya (photo null) sehingga kartu kembali menampilkan inisial nama atau potret contoh bawaan.",
+    request: z.object({
+      token: tokenField,
+      id: z.number().int().positive(),
+      photo: imageUploadField.nullable(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.testimonials)
+        .where(eq(schema.testimonials.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Testimoni tidak ditemukan.");
+      const photoBlobKey = args.photo
+        ? await storeImageUpload(ctx, "testimonial-photos", args.photo)
+        : null;
+      await db
+        .update(schema.testimonials)
+        .set({ photoBlobKey })
+        .where(eq(schema.testimonials.id, args.id));
+      if (row.photoBlobKey && row.photoBlobKey !== photoBlobKey) {
+        try {
+          await ctx.blobs.delete(row.photoBlobKey);
+        } catch {
+          // Foto baru sudah tersimpan; berkas lama yang gagal dihapus tidak menghalangi.
+        }
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },

@@ -20,6 +20,7 @@
   --dim: #5f7267;
   --border: #dfe9e2;
   --accent: #16a34a;
+  --on-accent: #ffffff;
   --accent-dark: #15803d;
   --deep: #0f2e1c;
   --deep-2: #214a31;
@@ -387,6 +388,16 @@ a.btn { text-decoration: none; }
 
 /* ---------- beranda: testimoni terpilih & logo partner ---------- */
 .testimonial-card { display: flex; flex-direction: column; }
+/* Foto pemberi testimoni: bulat di samping nama; inisial bila tanpa foto. */
+.testimonial-photo {
+  border-radius: 50%; object-fit: cover; object-position: center 30%;
+  flex: none; display: block; background: var(--mint);
+  border: 2px solid #d7ecd9;
+}
+.testimonial-initials {
+  display: grid; place-items: center; background: var(--accent);
+  color: var(--on-accent); font-weight: 900; font-family: "Archivo", sans-serif;
+}
 .testimonial-body { line-height: 1.6; margin: 12px 0 18px; white-space: pre-wrap; }
 .partner-row {
   display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; margin-top: 6px;

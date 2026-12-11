@@ -319,6 +319,9 @@ export const testimonials = sqliteTable("testimonials", {
     .default(""),
   sourceLabel: text("source_label").notNull().default(""),
   exampleKey: text("example_key").unique(),
+  // Foto pemberi testimoni (blob milik artifact); null bila tidak diunggah —
+  // kartu menampilkan lingkaran inisial nama sebagai gantinya.
+  photoBlobKey: text("photo_blob_key"),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });
 
