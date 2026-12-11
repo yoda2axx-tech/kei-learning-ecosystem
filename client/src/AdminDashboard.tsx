@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BadgeCheck, BarChart3, Building2, Cake, CalendarDays, Check, ChevronLeft, ChevronRight, Coins,
-  Gift, GraduationCap, Heart, Pencil, Plus, Search, Send, ShoppingBag, Trash2, Trophy,
+  Flag, Gift, GraduationCap, Heart, Pencil, Plus, Search, Send, ShoppingBag, Trash2, Trophy,
   Users, X,
 } from "lucide-react";
 import { fileToBase64 } from "@hatch/space-sdk/client";
@@ -17,7 +17,7 @@ const FIELDS = actionFields<typeof Actions>();
 type Dashboard = ApiResponse<typeof api, "adminDashboard">;
 type Order = Dashboard["orders"][number];
 type ReferralCode = Dashboard["referralCodes"][number];
-type Tab = "sales" | "members" | "birthday" | "completion" | "feedback" | "calendar" | "referral" | "mentor" | "coins" | "showcase" | "merch";
+type Tab = "sales" | "members" | "birthday" | "completion" | "feedback" | "reports" | "calendar" | "referral" | "mentor" | "coins" | "showcase" | "merch";
 type Period = "daily" | "weekly" | "monthly";
 
 const rupiah = (n: number) => "Rp" + n.toLocaleString("id-ID");
@@ -161,6 +161,14 @@ export function AdminDashboardPage({
     },
     { id: "completion", label: "Penyelesaian Course", icon: <Trophy size={16} /> },
     { id: "feedback", label: "Feedback Peserta", icon: <Heart size={16} /> },
+    {
+      id: "reports",
+      label:
+        (d?.reports.filter((r) => r.status === "Baru").length ?? 0) > 0
+          ? `Laporan Konten (${d?.reports.filter((r) => r.status === "Baru").length} baru)`
+          : "Laporan Konten",
+      icon: <Flag size={16} />,
+    },
     { id: "calendar", label: "Kalender Plan", icon: <CalendarDays size={16} /> },
     { id: "referral", label: "Kode Referral", icon: <Gift size={16} /> },
     { id: "mentor", label: "Mentor", icon: <GraduationCap size={16} /> },
@@ -175,7 +183,7 @@ export function AdminDashboardPage({
       <h1 className="title">Dashboard Admin</h1>
       <p className="sub">
         Rekap penjualan, anggota, ulang tahun member, penyelesaian course, feedback
-        peserta, kalender plan, kode referral, mentor, paket top up koin, logo partner,
+        peserta, laporan konten komunitas, kalender plan, kode referral, mentor, paket top up koin, logo partner,
         testimoni Beranda, dan stok merchandise Store.
       </p>
       {d && d.birthdays.today.length > 0 && tab !== "birthday" && (
@@ -228,6 +236,9 @@ export function AdminDashboardPage({
           {tab === "completion" && <CompletionTab completion={d.completion} />}
           {tab === "feedback" && (
             <FeedbackTab feedback={d.feedback} token={token} showToast={showToast} />
+          )}
+          {tab === "reports" && (
+            <ReportsTab reports={d.reports} token={token} showToast={showToast} />
           )}
           {tab === "calendar" && (
             <CalendarTab
@@ -998,6 +1009,98 @@ function FeedbackTab({
                 Balasan tampil di halaman Pesan pengirim dalam percakapan dengan admin,
                 lengkap dengan konteks feedback ini. Status feedback menjadi Dibalas.
               </small>
+            </div>
+          </article>
+        ))
+      )}
+    </section>
+  );
+}
+
+// ---------- Laporan Konten Komunitas ----------
+
+function ReportsTab({
+  reports, token, showToast,
+}: {
+  reports: Dashboard["reports"];
+  token: string;
+  showToast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const invalidate = () => void queryClient.invalidateQueries();
+  const setStatus = useMutation({
+    mutationFn: (v: { reportId: number; status: "Baru" | "Ditinjau" | "Selesai" }) =>
+      api.setReportStatus({ token, ...v }),
+    onSuccess: () => { invalidate(); showToast("Status laporan diperbarui."); },
+    onError: (e) => showToast(errText(e)),
+  });
+  const removeContent = useMutation({
+    mutationFn: async (r: Dashboard["reports"][number]) =>
+      r.targetType === "post"
+        ? await api.deletePost({ token, postId: r.targetId })
+        : await api.deleteComment({ token, commentId: r.targetId }),
+    onSuccess: () => { invalidate(); showToast("Konten yang dilaporkan dihapus."); },
+    onError: (e) => showToast(errText(e)),
+  });
+
+  return (
+    <section aria-label="Laporan konten komunitas">
+      <div className="grid4" style={{ marginTop: 16 }}>
+        <div className="card"><div className="stat-num">{reports.length}</div><small className="sub">Total laporan masuk</small></div>
+        <div className="card"><div className="stat-num">{reports.filter((r) => r.status === "Baru").length}</div><small className="sub">Baru</small></div>
+        <div className="card"><div className="stat-num">{reports.filter((r) => r.status === "Ditinjau").length}</div><small className="sub">Ditinjau</small></div>
+        <div className="card"><div className="stat-num">{reports.filter((r) => r.status === "Selesai").length}</div><small className="sub">Selesai</small></div>
+      </div>
+      {reports.length === 0 ? (
+        <div className="card empty" style={{ marginTop: 12 }}>
+          <b>Belum ada laporan konten</b>
+          Laporan postingan atau komentar dari menu titik tiga di Community akan muncul di sini untuk ditinjau.
+        </div>
+      ) : (
+        reports.map((r) => (
+          <article key={r.id} className="card" style={{ marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span className="pill">{r.targetType === "post" ? "Postingan" : "Komentar"}</span>
+              <span className={`pill${r.status === "Selesai" ? "" : " amber"}`}>{r.status.toUpperCase()}</span>
+              {!r.targetExists && <span className="pill gray">Konten sudah dihapus</span>}
+              <small className="sub">{fmtDateTime(r.createdAt)}</small>
+            </div>
+            <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, marginBottom: 0 }}>{r.contentSnapshot}</p>
+            <p className="sub" style={{ fontSize: 13.5, margin: "10px 0 0" }}>
+              Penulis: <b style={{ color: "var(--text)" }}>{r.authorName}</b>
+              {r.authorEmail ? ` (${r.authorEmail})` : ""} • Dilaporkan oleh:{" "}
+              <b style={{ color: "var(--text)" }}>{r.reporterName}</b>
+              {r.reporterEmail ? ` (${r.reporterEmail})` : ""}
+            </p>
+            {r.reason && (
+              <p className="sub" style={{ fontSize: 13.5, margin: "6px 0 0" }}>
+                Alasan pelapor: {r.reason}
+              </p>
+            )}
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              {(["Baru", "Ditinjau", "Selesai"] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className={`btn small ${r.status === s ? "primary" : "outline"}`}
+                  disabled={setStatus.isPending}
+                  onClick={() => setStatus.mutate({ reportId: r.id, status: s })}
+                  aria-label={`Tandai laporan ${r.id} sebagai ${s}`}
+                >
+                  {s}
+                </button>
+              ))}
+              {r.targetExists && (
+                <button
+                  type="button"
+                  className="btn small danger-soft"
+                  disabled={removeContent.isPending}
+                  onClick={() => removeContent.mutate(r)}
+                  aria-label={`Hapus ${r.targetType === "post" ? "postingan" : "komentar"} yang dilaporkan ${r.authorName}`}
+                >
+                  <Trash2 size={15} /> Hapus Konten Ini
+                </button>
+              )}
             </div>
           </article>
         ))

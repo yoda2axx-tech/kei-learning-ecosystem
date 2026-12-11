@@ -168,7 +168,17 @@ label.flabel { font-size: 13px; font-weight: 700; color: var(--text); }
 .feed-actions button.liked { background: var(--mint); color: var(--accent-dark); }
 .comment { display: flex; gap: 9px; margin-top: 12px; font-size: 14px; }
 .comment .avatar { width: 30px; height: 30px; border-radius: 9px; font-size: 13px; }
-.comment-bubble { background: #f4f8f5; border-radius: 12px; padding: 9px 12px; flex: 1; }
+.comment-bubble { background: #f4f8f5; border-radius: 12px; padding: 9px 12px; flex: 1; min-width: 0; }
+
+/* menu titik tiga postingan/komentar: Laporkan + Hapus (pemilik/admin) */
+.content-menu-wrap { position: relative; flex: none; }
+.content-menu-btn { border: 0; background: none; border-radius: 8px; width: 34px; height: 34px; display: grid; place-items: center; color: var(--dim); cursor: pointer; }
+.content-menu-btn:hover, .content-menu-btn[aria-expanded="true"] { background: #eef3ef; color: var(--text); }
+.content-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; min-width: 168px; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 14px 34px rgba(8,26,16,.16); padding: 6px; display: grid; gap: 2px; }
+.content-menu button { border: 0; background: none; border-radius: 8px; padding: 10px 12px; min-height: 40px; display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 14px; color: var(--text); text-align: left; cursor: pointer; width: 100%; }
+.content-menu button:hover { background: #f1f5f2; }
+.content-menu button.danger { color: #be123c; }
+.content-menu button.danger:hover { background: #fff1f2; }
 
 /* chat */
 .chat { display: grid; grid-template-columns: 290px 1fr; height: min(640px, calc(100vh - 230px)); min-height: 420px; background: #fff; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; margin-top: 20px; }

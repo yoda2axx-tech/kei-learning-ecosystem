@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 Award, BadgeCheck, BarChart3, BookOpen, Building2, Cake, CalendarDays, Coffee, Coins, FileSpreadsheet, FileText, Flame, Flower2, Gift, GraduationCap, Heart, Home,
-ClipboardCheck, Info, Lock, LogOut, Menu, MessageCircle, MessagesSquare, Pencil, PlayCircle, Plus,
+ClipboardCheck, Flag, Info, Lock, LogOut, Menu, MessageCircle, MessagesSquare, MoreHorizontal, Pencil, PlayCircle, Plus,
 Quote, RotateCcw, Search, Send, Share2, ShieldCheck, ShoppingBag, ShoppingCart, Sparkles, Star, ThumbsUp, Ticket, Trash2,
 Trophy, UserRound, Users, Video, X,
 } from "lucide-react";
@@ -3039,6 +3039,84 @@ function CourseModal({
 
 // ---------- community ----------
 
+// Menu titik tiga (⋯) di tiap postingan dan komentar komunitas: berisi
+// opsi Laporkan untuk semua pengguna, plus Hapus yang hanya tampil bagi
+// pemilik konten itu sendiri dan admin (ditegakkan juga di server).
+function ContentActionsMenu({
+  menuLabel, canDelete, deleteLabel, reportLabel, onDelete, onReport,
+}: {
+  menuLabel: string;
+  canDelete: boolean;
+  deleteLabel: string;
+  reportLabel: string;
+  onDelete: () => void;
+  onReport: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="content-menu-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="content-menu-btn"
+        aria-label={menuLabel}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <MoreHorizontal size={18} />
+      </button>
+      {open && (
+        <div className="content-menu" role="menu" aria-label={menuLabel}>
+          <button
+            type="button"
+            role="menuitem"
+            aria-label={reportLabel}
+            onClick={() => { setOpen(false); onReport(); }}
+          >
+            <Flag size={15} /> Laporkan
+          </button>
+          {canDelete && (
+            <button
+              type="button"
+              role="menuitem"
+              className="danger"
+              aria-label={deleteLabel}
+              onClick={() => { setOpen(false); onDelete(); }}
+            >
+              <Trash2 size={15} /> Hapus
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type ReportTarget = {
+  targetType: "post" | "comment";
+  targetId: number;
+  authorName: string;
+  body: string;
+};
+
 function CommunityPage({
   token, user, me, showToast,
 }: {
@@ -3052,6 +3130,9 @@ function CommunityPage({
   const [error, setError] = useState("");
   const [commentDraft, setCommentDraft] = useState<Record<number, string>>({});
   const [giftTarget, setGiftTarget] = useState<{ id: number; name: string; role: string } | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reportError, setReportError] = useState("");
   const feed = useQuery({ queryKey: ["community", token], queryFn: () => api.community({ token }) });
 
   const invalidate = () => void queryClient.invalidateQueries();
@@ -3078,6 +3159,28 @@ function CommunityPage({
     onSuccess: () => { invalidate(); showToast("Posting dihapus."); },
     onError: (e) => showToast(errText(e)),
   });
+  const removeComment = useMutation({
+    mutationFn: (commentId: number) => api.deleteComment({ token, commentId }),
+    onSuccess: () => { invalidate(); showToast("Komentar dihapus."); },
+    onError: (e) => showToast(errText(e)),
+  });
+  const report = useMutation({
+    mutationFn: (v: { targetType: "post" | "comment"; targetId: number; reason: string }) =>
+      api.reportContent({ token, ...v }),
+    onSuccess: (res) => {
+      setReportTarget(null);
+      setReportReason("");
+      setReportError("");
+      invalidate();
+      showToast(res.message);
+    },
+    onError: (e) => setReportError(errText(e)),
+  });
+  const openReport = (target: ReportTarget) => {
+    setReportReason("");
+    setReportError("");
+    setReportTarget(target);
+  };
 
   return (
     <main className="page">
@@ -3125,12 +3228,24 @@ function CommunityPage({
         <div style={{ marginTop: 6 }}>
           {(feed.data?.posts ?? []).map((p) => (
             <article key={p.id} className="feed-item">
-              <div className="meta">
-                <div className="avatar" aria-hidden>{initials(p.authorName)}</div>
-                <div>
-                  <b>{p.authorName}</b>{p.authorVerified ? <> <VerifiedBadge /></> : null} <span className="pill">{roleLabel(p.authorRole)}</span>
-                  <br /><small>{fmtDateTime(p.createdAt)}</small>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                <div className="meta">
+                  <div className="avatar" aria-hidden>{initials(p.authorName)}</div>
+                  <div>
+                    <b>{p.authorName}</b>{p.authorVerified ? <> <VerifiedBadge /></> : null} <span className="pill">{roleLabel(p.authorRole)}</span>
+                    <br /><small>{fmtDateTime(p.createdAt)}</small>
+                  </div>
                 </div>
+                <ContentActionsMenu
+                  menuLabel={`Menu tindakan posting ${p.authorName}`}
+                  canDelete={p.authorId === user.id || user.role === "admin"}
+                  deleteLabel={`Hapus posting ${p.authorName}`}
+                  reportLabel={`Laporkan posting ${p.authorName}`}
+                  onDelete={() => remove.mutate(p.id)}
+                  onReport={() =>
+                    openReport({ targetType: "post", targetId: p.id, authorName: p.authorName, body: p.body })
+                  }
+                />
               </div>
               <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}>{p.body}</p>
               <div className="feed-actions">
@@ -3149,18 +3264,26 @@ function CommunityPage({
                     <Gift size={15} /> Kirim Gift
                   </button>
                 )}
-                {(p.authorId === user.id || user.role === "admin") && (
-                  <button type="button" onClick={() => remove.mutate(p.id)}
-                    aria-label={`Hapus posting ${p.authorName}`}>
-                    Hapus
-                  </button>
-                )}
               </div>
               {p.comments.map((c) => (
                 <div key={c.id} className="comment">
                   <div className="avatar" aria-hidden>{initials(c.authorName)}</div>
                   <div className="comment-bubble">
-                    <b>{c.authorName}</b>{c.authorVerified ? <> <VerifiedBadge size={14} /></> : null} <small className="sub">• {fmtDateTime(c.createdAt)}</small>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                      <span>
+                        <b>{c.authorName}</b>{c.authorVerified ? <> <VerifiedBadge size={14} /></> : null} <small className="sub">• {fmtDateTime(c.createdAt)}</small>
+                      </span>
+                      <ContentActionsMenu
+                        menuLabel={`Menu tindakan komentar ${c.authorName}`}
+                        canDelete={c.authorId === user.id || user.role === "admin"}
+                        deleteLabel={`Hapus komentar ${c.authorName}`}
+                        reportLabel={`Laporkan komentar ${c.authorName}`}
+                        onDelete={() => removeComment.mutate(c.id)}
+                        onReport={() =>
+                          openReport({ targetType: "comment", targetId: c.id, authorName: c.authorName, body: c.body })
+                        }
+                      />
+                    </div>
                     <div style={{ whiteSpace: "pre-wrap" }}>{c.body}</div>
                   </div>
                 </div>
@@ -3196,6 +3319,62 @@ function CommunityPage({
           close={() => setGiftTarget(null)}
           showToast={showToast}
         />
+      )}
+      {reportTarget && (
+        <div
+          className="modal-back"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Laporkan ${reportTarget.targetType === "post" ? "postingan" : "komentar"} ${reportTarget.authorName}`}
+        >
+          <div className="modal-box">
+            <div className="modal-head">
+              <h2>Laporkan {reportTarget.targetType === "post" ? "Postingan" : "Komentar"} Ini?</h2>
+              <button type="button" className="close-btn" aria-label="Tutup" onClick={() => setReportTarget(null)}>
+                <X size={19} />
+              </button>
+            </div>
+            <p className="sub" style={{ fontSize: 14 }}>
+              Laporan masuk ke admin KEI untuk ditinjau. Isi yang dilaporkan:
+            </p>
+            <div className="comment-bubble" style={{ margin: "10px 0 14px" }}>
+              <b>{reportTarget.authorName}</b>
+              <div style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{reportTarget.body}</div>
+            </div>
+            <label className="flabel" htmlFor="report-reason">Alasan laporan (opsional)</label>
+            <textarea
+              id="report-reason"
+              className="field"
+              rows={3}
+              {...FIELDS.reportContent.reason}
+              value={reportReason}
+              onChange={(e) => setReportReason(e.target.value)}
+              placeholder="Mis. berisi spam, kata kasar, atau informasi menyesatkan…"
+            />
+            {reportError && <div className="form-error" role="alert">{reportError}</div>}
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={report.isPending}
+                aria-label={`Kirim laporan ${reportTarget.targetType === "post" ? "postingan" : "komentar"} ${reportTarget.authorName}`}
+                onClick={() => {
+                  setReportError("");
+                  report.mutate({
+                    targetType: reportTarget.targetType,
+                    targetId: reportTarget.targetId,
+                    reason: reportReason.trim(),
+                  });
+                }}
+              >
+                <Flag size={16} /> {report.isPending ? "Mengirim…" : "Kirim Laporan"}
+              </button>
+              <button type="button" className="btn outline" onClick={() => setReportTarget(null)}>
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );

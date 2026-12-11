@@ -373,3 +373,20 @@ export const merchOrders = sqliteTable("merch_orders", {
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
   paidAt: ts("paid_at"),
 });
+
+// Laporan pengguna atas postingan/komentar komunitas yang bermasalah.
+// content_snapshot menyimpan isi saat dilaporkan, jadi admin tetap bisa
+// meninjau walau konten aslinya sudah dihapus.
+export const contentReports = sqliteTable("content_reports", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  reporterId: integer("reporter_id").notNull(),
+  targetType: text("target_type", { enum: ["post", "comment"] }).notNull(),
+  targetId: integer("target_id").notNull(),
+  targetAuthorId: integer("target_author_id").notNull(),
+  contentSnapshot: text("content_snapshot").notNull(),
+  reason: text("reason").notNull().default(""),
+  status: text("status", { enum: ["Baru", "Ditinjau", "Selesai"] })
+    .notNull()
+    .default("Baru"),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});

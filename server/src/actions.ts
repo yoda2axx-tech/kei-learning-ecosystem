@@ -2364,6 +2364,7 @@ export const Actions = {
           comments: z.array(
             z.object({
               id: z.number(),
+              authorId: z.number(),
               authorName: z.string(),
               authorVerified: z.boolean(),
               body: z.string(),
@@ -2421,6 +2422,7 @@ export const Actions = {
             .filter((c) => c.postId === p.id)
             .map((c) => ({
               id: c.id,
+              authorId: c.userId,
               authorName: authorById.get(c.userId)?.name ?? "Member KEI",
               authorVerified: authorById.get(c.userId)?.verified === 1,
               body: c.body,
@@ -2509,6 +2511,97 @@ export const Actions = {
       await db.delete(schema.posts).where(eq(schema.posts.id, post.id));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  deleteComment: defineAction({
+    description: "Menghapus komentar komunitas milik sendiri (atau semua komentar bagi admin).",
+    request: z.object({ token: tokenField, commentId: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      const rows = await db
+        .select()
+        .from(schema.postComments)
+        .where(eq(schema.postComments.id, args.commentId))
+        .limit(1);
+      const comment = rows[0];
+      if (!comment) throw new Error("Komentar tidak ditemukan.");
+      if (comment.userId !== user.id && user.role !== "admin")
+        throw new Error("Hanya pemilik komentar atau admin yang bisa menghapus.");
+      await db.delete(schema.postComments).where(eq(schema.postComments.id, comment.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  reportContent: defineAction({
+    description:
+      "Melaporkan postingan atau komentar komunitas yang bermasalah ke admin KEI untuk ditinjau.",
+    request: z.object({
+      token: tokenField,
+      targetType: z.enum(["post", "comment"]),
+      targetId: z.number().int().positive(),
+      reason: z.string().trim().max(500).default(""),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(db, args.token);
+      let authorId: number;
+      let snapshot: string;
+      if (args.targetType === "post") {
+        const rows = await db
+          .select()
+          .from(schema.posts)
+          .where(eq(schema.posts.id, args.targetId))
+          .limit(1);
+        const post = rows[0];
+        if (!post) throw new Error("Posting tidak ditemukan.");
+        authorId = post.userId;
+        snapshot = post.body;
+      } else {
+        const rows = await db
+          .select()
+          .from(schema.postComments)
+          .where(eq(schema.postComments.id, args.targetId))
+          .limit(1);
+        const comment = rows[0];
+        if (!comment) throw new Error("Komentar tidak ditemukan.");
+        authorId = comment.userId;
+        snapshot = comment.body;
+      }
+      const label = args.targetType === "post" ? "postingan" : "komentar";
+      const existing = await db
+        .select({ id: schema.contentReports.id })
+        .from(schema.contentReports)
+        .where(
+          and(
+            eq(schema.contentReports.reporterId, user.id),
+            eq(schema.contentReports.targetType, args.targetType),
+            eq(schema.contentReports.targetId, args.targetId),
+            eq(schema.contentReports.status, "Baru"),
+          ),
+        )
+        .limit(1);
+      if (existing.length > 0) {
+        return {
+          message: `Laporanmu atas ${label} ini sudah terkirim sebelumnya dan sedang menunggu tinjauan admin.`,
+        };
+      }
+      await db.insert(schema.contentReports).values({
+        reporterId: user.id,
+        targetType: args.targetType,
+        targetId: args.targetId,
+        targetAuthorId: authorId,
+        contentSnapshot: snapshot,
+        reason: args.reason,
+      });
+      ctx.invalidateQueries();
+      return {
+        message: `Laporan terkirim. Admin KEI akan meninjau ${label} tersebut. Terima kasih sudah membantu menjaga komunitas.`,
+      };
     },
   }),
 
@@ -3357,6 +3450,32 @@ export const Actions = {
     },
   }),
 
+  setReportStatus: defineAction({
+    description: "Admin mengubah status tindak lanjut sebuah laporan konten komunitas.",
+    request: z.object({
+      token: tokenField,
+      reportId: z.number().int().positive(),
+      status: z.enum(["Baru", "Ditinjau", "Selesai"]),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const rows = await db
+        .select({ id: schema.contentReports.id })
+        .from(schema.contentReports)
+        .where(eq(schema.contentReports.id, args.reportId))
+        .limit(1);
+      if (rows.length === 0) throw new Error("Laporan tidak ditemukan.");
+      await db
+        .update(schema.contentReports)
+        .set({ status: args.status })
+        .where(eq(schema.contentReports.id, args.reportId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   mentors: defineAction({
     description:
       "Mentor Pool KEI: direktori mentor beserta keahlian dan poin kredensial, status pilihan mentor saya, dan permintaan masuk untuk mentor.",
@@ -4193,7 +4312,7 @@ export const Actions = {
   }),
   adminDashboard: defineAction({
     description:
-      "Dashboard admin KEI: rekap penjualan, anggota, penyelesaian course, feedback peserta, kalender plan, dan kode referral — hanya untuk admin.",
+      "Dashboard admin KEI: rekap penjualan, anggota, penyelesaian course, feedback peserta, laporan konten komunitas, kalender plan, dan kode referral — hanya untuk admin.",
     request: z.object({ token: tokenField }),
     response: z.object({
       orders: z.array(
@@ -4255,6 +4374,22 @@ export const Actions = {
           category: z.string(),
           body: z.string(),
           status: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+      reports: z.array(
+        z.object({
+          id: z.number(),
+          targetType: z.string(),
+          targetId: z.number(),
+          targetExists: z.boolean(),
+          contentSnapshot: z.string(),
+          reason: z.string(),
+          status: z.string(),
+          authorName: z.string(),
+          authorEmail: z.string(),
+          reporterName: z.string(),
+          reporterEmail: z.string(),
           createdAt: z.string(),
         }),
       ),
@@ -4369,6 +4504,37 @@ export const Actions = {
         .from(schema.feedback)
         .orderBy(desc(schema.feedback.id))
         .limit(300);
+      const reportRows = await db
+        .select()
+        .from(schema.contentReports)
+        .orderBy(desc(schema.contentReports.id))
+        .limit(300);
+      const reportedPostIds = [
+        ...new Set(reportRows.filter((r) => r.targetType === "post").map((r) => r.targetId)),
+      ];
+      const reportedCommentIds = [
+        ...new Set(reportRows.filter((r) => r.targetType === "comment").map((r) => r.targetId)),
+      ];
+      const existingPostIds = new Set(
+        reportedPostIds.length > 0
+          ? (
+              await db
+                .select({ id: schema.posts.id })
+                .from(schema.posts)
+                .where(inArray(schema.posts.id, reportedPostIds))
+            ).map((r) => r.id)
+          : [],
+      );
+      const existingCommentIds = new Set(
+        reportedCommentIds.length > 0
+          ? (
+              await db
+                .select({ id: schema.postComments.id })
+                .from(schema.postComments)
+                .where(inArray(schema.postComments.id, reportedCommentIds))
+            ).map((r) => r.id)
+          : [],
+      );
       const calendarRows = await db
         .select()
         .from(schema.calendarEvents)
@@ -4517,6 +4683,23 @@ export const Actions = {
           body: f.body,
           status: f.status,
           createdAt: f.createdAt.toISOString(),
+        })),
+        reports: reportRows.map((r) => ({
+          id: r.id,
+          targetType: r.targetType,
+          targetId: r.targetId,
+          targetExists:
+            r.targetType === "post"
+              ? existingPostIds.has(r.targetId)
+              : existingCommentIds.has(r.targetId),
+          contentSnapshot: r.contentSnapshot,
+          reason: r.reason,
+          status: r.status,
+          authorName: userById.get(r.targetAuthorId)?.name ?? "Member KEI",
+          authorEmail: userById.get(r.targetAuthorId)?.email ?? "",
+          reporterName: userById.get(r.reporterId)?.name ?? "Member KEI",
+          reporterEmail: userById.get(r.reporterId)?.email ?? "",
+          createdAt: r.createdAt.toISOString(),
         })),
         calendar: calendarRows.map((e) => ({
           id: e.id,
