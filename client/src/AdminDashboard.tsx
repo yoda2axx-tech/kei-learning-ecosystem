@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { fileToBase64 } from "@hatch/space-sdk/client";
 import { TestimonialAvatar } from "./TestimonialAvatar";
+import { partnerLogoSrc } from "./PartnerLogos";
 import { api, type ApiResponse } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -1911,7 +1912,7 @@ function ShowcaseTab({ token, showToast }: { token: string; showToast: (m: strin
       setLogo(null);
       setLogoPreview("");
       refresh();
-      showToast("Perusahaan partner ditambahkan dan tampil di bagian bawah Beranda.");
+      showToast("Perusahaan partner ditambahkan dan tampil di Beranda di bawah testimoni.");
     },
     onError: (e) => setError(errText(e)),
   });
@@ -2008,9 +2009,11 @@ function ShowcaseTab({ token, showToast }: { token: string; showToast: (m: strin
     <section aria-label="Partner dan testimoni Beranda">
       <h2 className="admin-h2">Logo Perusahaan Partner</h2>
       <p className="sub">
-        Perusahaan yang sudah ikut kegiatan dengan KEI (misalnya in-house training lewat
-        Corporate). Logo tampil di bagian paling bawah Beranda; bila daftar kosong, bagian
-        itu tidak ditampilkan.
+        Perusahaan yang pernah bergabung, terhubung, atau mengikuti pelatihan dengan KEI
+        (misalnya in-house training lewat Corporate). Logo tampil di Beranda tepat di bawah
+        testimoni dan bergerak ke kanan; bila daftar kosong, bagian itu tidak ditampilkan.
+        Logo berlabel CONTOH adalah contoh pengisi carousel (bukan partner asli) yang bisa
+        dihapus kapan saja untuk diganti logo perusahaan yang sebenarnya.
       </p>
       <div className="card" style={{ marginTop: 16 }}>
         <form
@@ -2094,8 +2097,13 @@ function ShowcaseTab({ token, showToast }: { token: string; showToast: (m: strin
         <div className="partner-row" style={{ justifyContent: "flex-start", marginTop: 18 }}>
           {partners.map((p) => (
             <figure key={p.id} className="partner-logo">
-              {p.logoUrl ? (
-                <img src={p.logoUrl} alt={`Logo ${p.name}`} loading="lazy" />
+              {p.isExample && <span className="pill amber partner-example-badge">CONTOH</span>}
+              {partnerLogoSrc(p.logoUrl, p.exampleKey) ? (
+                <img
+                  src={partnerLogoSrc(p.logoUrl, p.exampleKey) ?? undefined}
+                  alt={`Logo ${p.name}${p.isExample ? " (contoh)" : ""}`}
+                  loading="lazy"
+                />
               ) : (
                 <span className="partner-name-only">{p.name}</span>
               )}

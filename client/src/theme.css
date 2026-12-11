@@ -83,6 +83,27 @@ button { cursor: pointer; }
 .searchbox { flex: 1; max-width: 420px; display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 11px; padding: 0 12px; }
 .searchbox input { border: 0; background: none; outline: none; flex: 1; padding: 10px 0; min-width: 0; color: var(--text); }
 .top-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+/* Ganti profil cepat di header, tepat di kanan tombol Masuk. */
+.profile-switcher {
+  display: inline-flex; gap: 2px; background: #eef3ef; border: 1px solid var(--border);
+  border-radius: 11px; padding: 3px; flex: none;
+}
+.profile-switcher button {
+  border: 0; background: none; border-radius: 8px; padding: 7px 11px;
+  font-weight: 800; font-size: 13px; color: var(--dim); min-height: 34px;
+}
+.profile-switcher button.active {
+  background: var(--accent); color: var(--on-accent);
+  box-shadow: 0 1px 5px rgba(15,46,28,.18);
+}
+.profile-switcher button:disabled { opacity: .6; cursor: default; }
+@media (max-width: 600px) {
+  .topbar { padding: 10px; }
+  .top-actions { gap: 5px; }
+  .top-avatar, .top-logout-text { display: none; }
+  .profile-switcher button { padding: 6px 7px; font-size: 12px; min-height: 32px; }
+  .topbar .btn.small { padding: 7px 8px; font-size: 13px; }
+}
 .avatar { width: 38px; height: 38px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 900; flex: none; font-family: "Archivo", sans-serif; }
 .page { padding: 30px 32px 56px; max-width: 1280px; margin: auto; }
 .eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: 1.3px; color: var(--accent-dark); font-weight: 900; }
@@ -399,15 +420,60 @@ a.btn { text-decoration: none; }
   color: var(--on-accent); font-weight: 900; font-family: "Archivo", sans-serif;
 }
 .testimonial-body { line-height: 1.6; margin: 12px 0 18px; white-space: pre-wrap; }
+/* Kartu testimoni bisa diklik untuk membuka detail berfoto besar. */
+.testimonial-card-button {
+  text-align: left; color: var(--text); font: inherit;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.testimonial-card-button:hover {
+  border-color: #8fd3a5; box-shadow: 0 10px 26px rgba(15, 46, 28, .14);
+}
+.testimonial-card-button:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+/* Modal detail testimoni: foto besar di tengah, isi lengkap di bawahnya. */
+.testimonial-detail-modal {
+  position: relative; text-align: center; padding: 30px 28px 24px;
+}
+.testimonial-detail-modal .testimonial-photo {
+  margin: 0 auto; border-width: 4px;
+  box-shadow: 0 14px 34px rgba(15, 46, 28, .2);
+}
+.testimonial-detail-close { position: absolute; top: 12px; right: 12px; }
+.testimonial-detail-name { margin: 16px 0 4px; font-size: 25px; line-height: 1.2; }
+.testimonial-detail-source { margin: 0; font-size: 15px; }
+.testimonial-detail-pills {
+  display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin-top: 10px;
+}
+.testimonial-detail-body {
+  text-align: left; line-height: 1.7; font-size: 16.5px;
+  margin: 10px 0 20px; white-space: pre-wrap;
+}
+.testimonial-detail-done { min-width: 140px; }
+@media (max-width: 600px) {
+  .testimonial-detail-modal { padding: 24px 18px 20px; }
+  .testimonial-detail-name { font-size: 22px; }
+  .testimonial-detail-body { font-size: 15.5px; }
+  .testimonial-detail-done { width: 100%; }
+}
 .partner-row {
   display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; margin-top: 6px;
 }
 .partner-logo {
+  position: relative;
   margin: 0; background: #fff; border: 1px solid var(--border); border-radius: 14px;
   padding: 16px 20px 12px; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 8px; min-width: 150px; max-width: 220px; flex: 1 1 150px;
 }
-.partner-logo img { height: 48px; max-width: 170px; width: auto; object-fit: contain; display: block; }
+.partner-logo img {
+  max-height: 56px; max-width: 170px; width: auto; height: auto;
+  object-fit: contain; display: block;
+}
+/* Label kecil pada logo perusahaan contoh (bukan partner asli). */
+.partner-example-badge {
+  position: absolute; top: 8px; right: 8px; z-index: 1;
+  font-size: 9px; padding: 3px 7px;
+}
 .partner-logo figcaption { font-size: 12.5px; color: var(--dim); font-weight: 700; text-align: center; }
 .partner-name-only {
   font-family: "Archivo", sans-serif; font-weight: 900; font-size: 19px;
@@ -633,7 +699,8 @@ a.btn { text-decoration: none; }
    sementara, lanjut lagi begitu kursor pergi. */
 .marquee:hover .marquee-track,
 .marquee:focus-within .marquee-track,
-.marquee:active .marquee-track {
+.marquee:active .marquee-track,
+.marquee-paused .marquee-track {
   animation-play-state: paused;
 }
 .marquee-card {

@@ -1087,6 +1087,113 @@ async function seedExampleTestimonials(
   return { inserted, totalExamples: existingExamples.length + inserted };
 }
 
+// 20 logo perusahaan contoh pengisi carousel partner di bawah testimoni,
+// atas permintaan pengguna. Semuanya berlabel CONTOH (bukan partner asli
+// KEI); berkas logonya bawaan client (client/src/assets/partner-contoh-*)
+// dan dipetakan lewat example_key. Admin bisa menghapusnya kapan saja
+// untuk diganti logo perusahaan yang benar-benar pernah bergabung,
+// terhubung, atau mengikuti pelatihan dengan KEI.
+const EXAMPLE_PARTNERS: Array<{ key: string; name: string }> = [
+  { key: "contoh-telkom-indonesia", name: "Telkom Indonesia" },
+  { key: "contoh-bca", name: "BCA" },
+  { key: "contoh-bri", name: "BRI" },
+  { key: "contoh-bank-mandiri", name: "Bank Mandiri" },
+  { key: "contoh-pertamina", name: "Pertamina" },
+  { key: "contoh-pln", name: "PLN" },
+  { key: "contoh-gojek", name: "Gojek" },
+  { key: "contoh-tokopedia", name: "Tokopedia" },
+  { key: "contoh-bukalapak", name: "Bukalapak" },
+  { key: "contoh-traveloka", name: "Traveloka" },
+  { key: "contoh-indosat", name: "Indosat" },
+  { key: "contoh-xl-axiata", name: "XL Axiata" },
+  { key: "contoh-astra", name: "Astra" },
+  { key: "contoh-unilever-indonesia", name: "Unilever Indonesia" },
+  { key: "contoh-indofood", name: "Indofood" },
+  { key: "contoh-mayora", name: "Mayora" },
+  { key: "contoh-garuda-indonesia", name: "Garuda Indonesia" },
+  { key: "contoh-lion-air", name: "Lion Air" },
+  { key: "contoh-sinar-mas", name: "Sinar Mas" },
+  { key: "contoh-djarum", name: "Djarum" },
+];
+
+async function seedExamplePartners(
+  db: Db,
+): Promise<{ inserted: number; totalExamples: number }> {
+  const existingExamples = await db
+    .select()
+    .from(schema.partnerCompanies)
+    .where(eq(schema.partnerCompanies.isExample, 1));
+  const meta = await db
+    .select()
+    .from(schema.appMeta)
+    .where(eq(schema.appMeta.key, "example_partners_seeded"))
+    .limit(1);
+  // Sudah pernah di-seed: jangan hidupkan lagi yang sudah dihapus admin.
+  if (meta.length > 0) {
+    return { inserted: 0, totalExamples: existingExamples.length };
+  }
+  const existing = await db
+    .select({ id: schema.partnerCompanies.id })
+    .from(schema.partnerCompanies);
+  const existingKeys = new Set(
+    existingExamples.map((p) => p.exampleKey).filter((k): k is string => Boolean(k)),
+  );
+  let inserted = 0;
+  for (const [i, item] of EXAMPLE_PARTNERS.entries()) {
+    if (existingKeys.has(item.key)) continue;
+    await db.insert(schema.partnerCompanies).values({
+      name: item.name,
+      logoBlobKey: null,
+      isExample: 1,
+      exampleKey: item.key,
+      sort: existing.length + i,
+    });
+    inserted++;
+  }
+  await db.insert(schema.appMeta).values({ key: "example_partners_seeded", value: "1" });
+  return { inserted, totalExamples: existingExamples.length + inserted };
+}
+
+// Akun peserta contoh untuk ganti profil cepat di header; dibuat sekali
+// saja bila belum ada (peserta@kei.test, peran member).
+async function ensurePesertaExample(db: Db): Promise<void> {
+  const rows = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(eq(schema.users.email, "peserta@kei.test"))
+    .limit(1);
+  if (rows.length > 0) return;
+  const salt = randomHex(16);
+  let code = `KEI-PESERTA${randomHex(2).toUpperCase()}`;
+  const codeRows = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(eq(schema.users.referralCode, code))
+    .limit(1);
+  if (codeRows.length > 0) code = `KEI-PESERTA${randomHex(3).toUpperCase()}`;
+  const inserted = await db
+    .insert(schema.users)
+    .values({
+      name: "Peserta Contoh KEI",
+      email: "peserta@kei.test",
+      passwordHash: await hashPassword("peserta123", salt),
+      salt,
+      role: "member",
+      headline: "Akun peserta contoh untuk ganti profil cepat",
+      city: "",
+      referralCode: code,
+    })
+    .returning();
+  const user = inserted[0];
+  if (user) {
+    await db.insert(schema.referralCodes).values({
+      code: user.referralCode,
+      kind: "personal",
+      ownerUserId: user.id,
+    });
+  }
+}
+
 // Unggahan gambar (logo partner / cover merchandise): validasi tipe lalu simpan
 // sebagai blob milik artifact, kembalikan blob key-nya.
 async function storeImageUpload(
@@ -1601,6 +1708,24 @@ export const Actions = {
     },
   }),
 
+  seedExamplePartners: defineAction({
+    description:
+      "Mengisi 20 logo perusahaan contoh berlabel CONTOH pada carousel partner di bawah testimoni Beranda dan memastikan akun peserta contoh untuk ganti profil cepat tersedia; logo contoh hanya di-seed sekali dan tidak menghidupkan lagi yang sudah dihapus admin.",
+    request: z.object({}),
+    response: z.object({
+      ok: z.literal(true),
+      inserted: z.number(),
+      totalExamples: z.number(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const result = await seedExamplePartners(db);
+      await ensurePesertaExample(db);
+      ctx.invalidateQueries();
+      return { ok: true as const, ...result };
+    },
+  }),
+
   register: defineAction({
     description: "Mendaftarkan akun baru KEI Learning dengan email dan kata sandi.",
     request: z.object({
@@ -1742,6 +1867,46 @@ export const Actions = {
       const hash = await hashPassword(args.password, user.salt);
       if (hash !== user.passwordHash) throw new Error("Kata sandi salah. Coba lagi.");
       const token = await startSession(db, user.id);
+      return { token, user: pubUser(user) };
+    },
+  }),
+
+  quickSwitchProfile: defineAction({
+    description:
+      "Ganti profil cepat dari header tanpa mengetik email/kata sandi: Admin/Peserta hanya bila sesi profil itu yang tersimpan masih berlaku, supaya pengunjung tidak bisa mengambil alih akun admin atau peserta contoh tanpa pernah masuk.",
+    request: z.object({ profile: z.enum(["admin", "peserta"]), token: tokenField }),
+    response: z.object({ token: z.string(), user: userShape }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await seedCatalog(db);
+      const current = await userFromToken(db, args.token);
+      if (args.profile === "admin" && (!current || current.role !== "admin")) {
+        throw new Error(
+          "Masuk dulu sebagai admin sekali lewat tombol Masuk; setelah itu ganti profil Admin bisa sekali klik.",
+        );
+      }
+      if (args.profile === "peserta" && (!current || current.email !== "peserta@kei.test")) {
+        throw new Error(
+          "Masuk dulu sebagai peserta contoh sekali lewat tombol Masuk; setelah itu ganti profil Peserta bisa sekali klik.",
+        );
+      }
+      // Profil tujuan: akun admin test untuk Admin (sesi admin tersimpan
+      // sudah terverifikasi di atas), akun peserta contoh itu sendiri
+      // untuk Peserta.
+      let user = current;
+      if (args.profile === "admin") {
+        const rows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.email, "admin@kei.test"))
+          .limit(1);
+        user = rows[0] ?? current;
+      }
+      if (!user) {
+        throw new Error("Akun profil belum tersedia di website ini.");
+      }
+      const token = await startSession(db, user.id);
+      ctx.invalidateQueries();
       return { token, user: pubUser(user) };
     },
   }),
@@ -4837,7 +5002,13 @@ export const Actions = {
     request: z.object({ token: tokenField }),
     response: z.object({
       partners: z.array(
-        z.object({ id: z.number(), name: z.string(), logoUrl: z.string().nullable() }),
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          logoUrl: z.string().nullable(),
+          isExample: z.boolean(),
+          exampleKey: z.string().nullable(),
+        }),
       ),
       testimonials: z.array(
         z.object({
@@ -4866,6 +5037,8 @@ export const Actions = {
           id: p.id,
           name: p.name,
           logoUrl: p.logoBlobKey ? await ctx.blobs.getUrl(p.logoBlobKey) : null,
+          isExample: p.isExample === 1,
+          exampleKey: p.exampleKey,
         })),
       );
       const featuredRows = await db
@@ -4947,7 +5120,13 @@ export const Actions = {
     request: z.object({ token: tokenField }),
     response: z.object({
       partners: z.array(
-        z.object({ id: z.number(), name: z.string(), logoUrl: z.string().nullable() }),
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          logoUrl: z.string().nullable(),
+          isExample: z.boolean(),
+          exampleKey: z.string().nullable(),
+        }),
       ),
       testimonials: z.array(
         z.object({
@@ -4979,6 +5158,8 @@ export const Actions = {
           id: p.id,
           name: p.name,
           logoUrl: p.logoBlobKey ? await ctx.blobs.getUrl(p.logoBlobKey) : null,
+          isExample: p.isExample === 1,
+          exampleKey: p.exampleKey,
         })),
       );
       const rows = await db
@@ -5018,7 +5199,7 @@ export const Actions = {
 
   addPartnerCompany: defineAction({
     description:
-      "Admin menambah perusahaan partner (nama dan logo gambar) untuk ditampilkan di bagian bawah Beranda.",
+      "Admin menambah perusahaan partner (nama dan logo gambar) untuk ditampilkan di Beranda tepat di bawah testimoni.",
     request: z.object({
       token: tokenField,
       name: z.string().trim().min(1, "Isi nama perusahaan terlebih dahulu.").max(120),

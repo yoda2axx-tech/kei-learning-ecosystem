@@ -301,6 +301,10 @@ export const partnerCompanies = sqliteTable("partner_companies", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
   logoBlobKey: text("logo_blob_key"),
+  // Logo contoh pengisi carousel (berlabel CONTOH, bukan partner asli);
+  // berkas logonya bawaan client dan dipetakan lewat example_key.
+  isExample: integer("is_example").notNull().default(0),
+  exampleKey: text("example_key").unique(),
   sort: integer("sort").notNull().default(0),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });

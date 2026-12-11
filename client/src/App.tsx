@@ -12,6 +12,7 @@ import type { Actions } from "../../server/src/actions";
 import logoKei from "./assets/logo-kei.png";
 import { AdminDashboardPage } from "./AdminDashboard";
 import { TestimonialAvatar } from "./TestimonialAvatar";
+import { partnerLogoSrc } from "./PartnerLogos";
 import { fileToBase64 } from "@hatch/space-sdk/client";
 import coverFundamental from "./assets/course-fundamental.jpg";
 import coverWork from "./assets/course-work.jpg";
@@ -40,6 +41,7 @@ type Page =
 type Me = ApiResponse<typeof api, "me">;
 type User = NonNullable<Me["user"]>;
 type Course = ApiResponse<typeof api, "getCatalog">["courses"][number];
+type FeaturedTestimonial = ApiResponse<typeof api, "homeShowcase">["testimonials"][number];
 
 const LOCKED: Page[] = ["community", "chat", "profile", "voucher", "cert"];
 
@@ -154,13 +156,24 @@ export function App() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState<Page>("home");
   const [drawer, setDrawer] = useState(false);
-  const [token, setToken] = useState<string>(() => localStorage.getItem("kei-token") ?? "");
+  const [savedToken, setSavedToken] = useState<string>(() => localStorage.getItem("kei-token") ?? "");
+  // Mode Guest dari ganti profil cepat: tampilan tamu tanpa menghapus sesi
+  // login tersimpan, supaya bisa kembali ke Admin/Peserta sekali klik.
+  const [guestMode, setGuestMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("kei-guest-mode") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const token = guestMode ? "" : savedToken;
   const [authOpen, setAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
   // Pengunjung yang menekan "Bagikan Testimonimu" atau kartu Placement Test
   // di Beranda diarahkan login dulu, lalu dikembalikan ke titik awalnya
   // setelah berhasil masuk.
   const [authIntent, setAuthIntent] = useState<"testimonial" | "placement" | null>(null);
+  const [authInitialEmail, setAuthInitialEmail] = useState("");
   const [testimonialFocusSignal, setTestimonialFocusSignal] = useState(0);
   const [placementFocusSignal, setPlacementFocusSignal] = useState(0);
   const [placementStartSignal, setPlacementStartSignal] = useState(0);
@@ -198,9 +211,22 @@ export function App() {
   useEffect(() => {
     if (token && meQuery.data && !meQuery.data.user) {
       localStorage.removeItem("kei-token");
-      setToken("");
+      setSavedToken("");
     }
   }, [token, meQuery.data]);
+
+  // Simpan sesi admin/peserta contoh yang pernah masuk supaya ganti profil
+  // tetap sekali klik dari profil lain/Guest, tanpa memberi akses akun itu
+  // ke pengunjung yang belum pernah masuk sebagai profil tersebut.
+  useEffect(() => {
+    if (!token || !user) return;
+    try {
+      if (user.role === "admin") localStorage.setItem("kei-admin-token", token);
+      if (user.email === "peserta@kei.test") localStorage.setItem("kei-peserta-token", token);
+    } catch {
+      // Penyimpanan tidak tersedia: ganti profil minta masuk lagi.
+    }
+  }, [token, user?.role, user?.email]);
 
   const go = (p: Page) => {
     setPage(p);
@@ -221,6 +247,7 @@ export function App() {
   const openAuth = (tab: "login" | "register", intent: "testimonial" | "placement" | null = null) => {
     setAuthTab(tab);
     setAuthIntent(intent);
+    setAuthInitialEmail("");
     setAuthOpen(true);
     setDrawer(false);
   };
@@ -277,7 +304,9 @@ export function App() {
 
   const onAuthed = (newToken: string, name: string) => {
     localStorage.setItem("kei-token", newToken);
-    setToken(newToken);
+    localStorage.removeItem("kei-guest-mode");
+    setGuestMode(false);
+    setSavedToken(newToken);
     setAuthOpen(false);
     void queryClient.invalidateQueries();
     showToast(`Selamat datang, ${name}! Kamu sudah masuk.`);
@@ -299,13 +328,113 @@ export function App() {
     mutationFn: () => api.logout({ token }),
     onSettled: () => {
       localStorage.removeItem("kei-token");
-      setToken("");
+      localStorage.removeItem("kei-admin-token");
+      localStorage.removeItem("kei-peserta-token");
+      localStorage.removeItem("kei-guest-mode");
+      setGuestMode(false);
+      setSavedToken("");
       setPage("home");
       setDrawer(false);
       void queryClient.invalidateQueries();
       showToast("Kamu sudah keluar. Sampai jumpa lagi!");
     },
   });
+
+  // Ganti profil cepat di header: Admin/Peserta masuk tanpa mengetik
+  // email/kata sandi dan tanpa log out; Guest kembali ke tampilan tamu
+  // tanpa menghapus sesi tersimpan.
+  const quickSwitch = useMutation({
+    mutationFn: (profile: "admin" | "peserta") =>
+      api.quickSwitchProfile({
+        profile,
+        token:
+          profile === "admin"
+            ? (localStorage.getItem("kei-admin-token") ?? savedToken)
+            : (localStorage.getItem("kei-peserta-token") ?? savedToken),
+      }),
+    onSuccess: (data, profile) => {
+      localStorage.setItem("kei-token", data.token);
+      if (profile === "admin") localStorage.setItem("kei-admin-token", data.token);
+      if (profile === "peserta") localStorage.setItem("kei-peserta-token", data.token);
+      localStorage.removeItem("kei-guest-mode");
+      setGuestMode(false);
+      setSavedToken(data.token);
+      setAuthOpen(false);
+      void queryClient.invalidateQueries();
+      if (profile === "admin") {
+        setAdminInitialTab("sales");
+        go("admin");
+        showToast(`Profil Admin aktif: ${data.user.name}. Dashboard Admin terbuka.`);
+      } else {
+        go("learning");
+        showToast(`Profil Peserta aktif: ${data.user.name}. Selamat belajar!`);
+      }
+    },
+    onError: (e, profile) => {
+      showToast(errText(e));
+      // Belum pernah masuk sebagai profil itu di perangkat ini: buka form
+      // masuk sekali (email profil terisi otomatis); sesudah itu tombol
+      // profil bekerja sekali klik.
+      openAuth("login");
+      setAuthInitialEmail(profile === "admin" ? "admin@kei.test" : "peserta@kei.test");
+    },
+  });
+
+  const switchToGuest = () => {
+    try {
+      localStorage.setItem("kei-guest-mode", "1");
+    } catch {
+      // Penyimpanan tidak tersedia: mode tamu tetap berlaku kunjungan ini.
+    }
+    setGuestMode(true);
+    void queryClient.invalidateQueries();
+    go("home");
+    showToast("Profil Guest aktif: tampilan tamu tanpa login. Sesi loginmu tetap tersimpan.");
+  };
+
+  const activeProfile: "admin" | "peserta" | "guest" | null =
+    guestMode || !user
+      ? "guest"
+      : user.role === "admin"
+        ? "admin"
+        : user.email === "peserta@kei.test"
+          ? "peserta"
+          : null;
+
+  const profileSwitcher = (
+    <div className="profile-switcher" role="group" aria-label="Ganti profil cepat">
+      <button
+        type="button"
+        className={activeProfile === "admin" ? "active" : ""}
+        aria-label="Ganti profil ke Admin"
+        aria-pressed={activeProfile === "admin"}
+        disabled={quickSwitch.isPending}
+        onClick={() => quickSwitch.mutate("admin")}
+      >
+        Admin
+      </button>
+      <button
+        type="button"
+        className={activeProfile === "peserta" ? "active" : ""}
+        aria-label="Ganti profil ke Peserta"
+        aria-pressed={activeProfile === "peserta"}
+        disabled={quickSwitch.isPending}
+        onClick={() => quickSwitch.mutate("peserta")}
+      >
+        Peserta
+      </button>
+      <button
+        type="button"
+        className={activeProfile === "guest" ? "active" : ""}
+        aria-label="Ganti profil ke Guest"
+        aria-pressed={activeProfile === "guest"}
+        disabled={quickSwitch.isPending}
+        onClick={switchToGuest}
+      >
+        Guest
+      </button>
+    </div>
+  );
 
   const navItem = (p: Page, label: string, icon: ReactNode, badge?: number) => (
     <button
@@ -437,7 +566,7 @@ export function App() {
                 >
                   <Coins size={16} /> {user.coinBalance.toLocaleString("id-ID")} koin
                 </button>
-                <div className="avatar" aria-hidden>{initials(user.name)}</div>
+                <div className="avatar top-avatar" aria-hidden>{initials(user.name)}</div>
                 <div className="top-user-name">
                   <b style={{ display: "block", lineHeight: 1.15 }}>
                     {user.name}{user.verified ? <> <VerifiedBadge size={15} /></> : null}
@@ -448,13 +577,14 @@ export function App() {
                     <small className="sub">{roleLabel(user.role)}</small>
                   )}
                 </div>
+                {profileSwitcher}
                 <button
                   type="button"
-                  className="btn outline small"
+                  className="btn outline small top-logout"
                   onClick={() => logout.mutate()}
                   aria-label="Keluar (logout)"
                 >
-                  <LogOut size={16} /> Keluar
+                  <LogOut size={16} /> <span className="top-logout-text">Keluar</span>
                 </button>
               </>
             ) : (
@@ -462,6 +592,7 @@ export function App() {
                 <button type="button" className="btn outline small" onClick={() => openAuth("login")}>
                   Masuk
                 </button>
+                {profileSwitcher}
                 <button type="button" className="btn primary small" onClick={() => openAuth("register")}>
                   Daftar
                 </button>
@@ -639,6 +770,8 @@ export function App() {
 
       {authOpen && (
         <AuthModal
+          key={authInitialEmail}
+          initialEmail={authInitialEmail}
           tab={authTab}
           setTab={setAuthTab}
           close={() => {
@@ -663,16 +796,17 @@ export function App() {
 // ---------- auth ----------
 
 function AuthModal({
-  tab, setTab, close, onAuthed, notice,
+  tab, setTab, close, onAuthed, notice, initialEmail = "",
 }: {
   tab: "login" | "register";
   setTab: (t: "login" | "register") => void;
   close: () => void;
   onAuthed: (token: string, name: string) => void;
   notice?: string;
+  initialEmail?: string;
 }) {
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"member" | "mentor">("member");
   const [headline, setHeadline] = useState("");
@@ -919,6 +1053,33 @@ function HomePage({
   });
   const featuredTestimonials = showcase.data?.testimonials ?? [];
   const partners = showcase.data?.partners ?? [];
+  // Detail testimoni yang diklik: foto lebih besar + isi lengkap dalam modal.
+  const [selectedTestimonial, setSelectedTestimonial] = useState<FeaturedTestimonial | null>(null);
+  const testimonialCloseRef = useRef<HTMLButtonElement | null>(null);
+  const testimonialTriggerRef = useRef<{ el: HTMLButtonElement; restoreFocus: boolean } | null>(null);
+  const closeTestimonial = () => {
+    setSelectedTestimonial(null);
+    const trigger = testimonialTriggerRef.current;
+    // Kembalikan fokus ke kartu hanya bila dibuka lewat keyboard, agar
+    // carousel tidak berhenti karena fokus tertinggal setelah klik mouse.
+    if (trigger?.restoreFocus) trigger.el.focus();
+    else trigger?.el.blur();
+  };
+  useEffect(() => {
+    if (!selectedTestimonial) return;
+    testimonialCloseRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeTestimonial();
+    };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTestimonial]);
   // Carousel otomatis: isi diulang secukupnya agar satu putaran selalu
   // lebih lebar dari layar, sehingga loop-nya mulus walau datanya sedikit.
   const testimonialCopies = Math.max(1, Math.ceil(6 / Math.max(1, featuredTestimonials.length)));
@@ -1064,7 +1225,10 @@ function HomePage({
       <section aria-label="Testimoni terpilih member KEI">
         <div className="section-head">
           <h2>Testimoni Member</h2>
-          <p>Cerita pilihan dari member dan perusahaan yang belajar bersama KEI.</p>
+          <p>
+            Cerita pilihan dari member dan perusahaan yang belajar bersama KEI.
+            Klik kartu testimoni untuk melihat foto dan isi lengkapnya.
+          </p>
         </div>
         {featuredTestimonials.length === 0 ? (
           <div className="card empty" style={{ padding: "26px 20px" }}>
@@ -1073,7 +1237,7 @@ function HomePage({
           </div>
         ) : (
           <div
-            className="marquee marquee-right"
+            className={`marquee marquee-right${selectedTestimonial ? " marquee-paused" : ""}`}
             role="region"
             aria-label="Carousel testimoni member yang bergeser otomatis ke kanan"
           >
@@ -1088,11 +1252,30 @@ function HomePage({
                   aria-hidden={half === 1 ? true : undefined}
                 >
                   {Array.from({ length: testimonialCopies }).flatMap((_, copy) =>
-                    featuredTestimonials.map((t) => (
-                      <article
+                    featuredTestimonials.map((t) => {
+                      // Salinan carousel untuk loop mulus: tetap bisa diklik
+                      // dengan mouse, tapi hanya salinan pertama yang masuk
+                      // urutan Tab dan dibaca teknologi bantu.
+                      const isDuplicate = half > 0 || copy > 0;
+                      return (
+                      <button
                         key={`${half}-${copy}-${t.id}`}
-                        className="card testimonial-card marquee-card"
-                        aria-hidden={copy > 0 ? true : undefined}
+                        type="button"
+                        className="card testimonial-card testimonial-card-button marquee-card"
+                        aria-hidden={isDuplicate ? true : undefined}
+                        aria-label={
+                          isDuplicate
+                            ? undefined
+                            : `Lihat testimoni ${t.displayName} dengan foto lebih besar`
+                        }
+                        tabIndex={isDuplicate ? -1 : undefined}
+                        onClick={(e) => {
+                          testimonialTriggerRef.current = {
+                            el: e.currentTarget,
+                            restoreFocus: e.detail === 0,
+                          };
+                          setSelectedTestimonial(t);
+                        }}
                       >
                         <div
                           style={{
@@ -1119,8 +1302,9 @@ function HomePage({
                             <small>{t.sourceLabel || t.courseTitle || "Member KEI"}</small>
                           </span>
                         </div>
-                      </article>
-                    )),
+                      </button>
+                      );
+                    }),
                   )}
                 </div>
               ))}
@@ -1129,27 +1313,90 @@ function HomePage({
         )}
       </section>
 
-      <TestimonialForm
-        token={token}
-        user={user}
-        courses={catalog.data?.courses ?? []}
-        openAuth={openAuth}
-        showToast={showToast}
-        focusSignal={testimonialFocusSignal}
-      />
+      {/* Detail testimoni yang diklik: foto yang sama dengan kartu, lebih
+          besar (inisial lebih besar bila tanpa foto), nama, jabatan/
+          perusahaan atau level/course, dan isi lengkap. Tutup lewat ×,
+          klik di luar modal, tombol Tutup, atau Esc. */}
+      {selectedTestimonial && (
+        <div
+          className="modal-back"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="testimonial-detail-name"
+          onClick={closeTestimonial}
+        >
+          <div
+            className="modal-box testimonial-detail-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              ref={testimonialCloseRef}
+              className="close-btn testimonial-detail-close"
+              aria-label="Tutup detail testimoni"
+              onClick={closeTestimonial}
+            >
+              <X size={19} />
+            </button>
+            <TestimonialAvatar
+              displayName={selectedTestimonial.displayName}
+              photoUrl={selectedTestimonial.photoUrl}
+              exampleKey={selectedTestimonial.exampleKey}
+              size={176}
+            />
+            <h2 id="testimonial-detail-name" className="testimonial-detail-name">
+              {selectedTestimonial.displayName}
+              {selectedTestimonial.authorVerified ? <> <VerifiedBadge size={20} /></> : null}
+            </h2>
+            <p className="sub testimonial-detail-source">
+              {selectedTestimonial.sourceLabel || selectedTestimonial.courseTitle || "Member KEI"}
+            </p>
+            {(selectedTestimonial.isExample ||
+              (selectedTestimonial.sourceLabel &&
+                selectedTestimonial.courseTitle &&
+                selectedTestimonial.sourceLabel !== selectedTestimonial.courseTitle)) && (
+              <div className="testimonial-detail-pills">
+                {selectedTestimonial.isExample && <span className="pill amber">CONTOH</span>}
+                {selectedTestimonial.sourceLabel &&
+                  selectedTestimonial.courseTitle &&
+                  selectedTestimonial.sourceLabel !== selectedTestimonial.courseTitle && (
+                    <span className="pill">{selectedTestimonial.courseTitle}</span>
+                  )}
+              </div>
+            )}
+            <Quote size={26} style={{ color: "var(--accent)", marginTop: 18 }} aria-hidden />
+            <p className="testimonial-detail-body">{selectedTestimonial.body}</p>
+            <button
+              type="button"
+              className="btn outline testimonial-detail-done"
+              onClick={closeTestimonial}
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
 
+      {/* Logo perusahaan partner tepat di bawah testimoni: hanya logo
+          yang ditambahkan admin (perusahaan yang benar-benar pernah
+          bergabung/terhubung/latihan dengan KEI); tersembunyi bila kosong. */}
       {partners.length > 0 && (
         <section aria-label="Perusahaan partner KEI" style={{ marginTop: 40 }}>
           <div className="section-head" style={{ textAlign: "center" }}>
             <h2>Dipercaya oleh Perusahaan</h2>
             <p style={{ margin: "0 auto" }}>
-              Perusahaan yang sudah mengikuti kegiatan dan pelatihan bersama KEI.
+              Perusahaan yang pernah bergabung, terhubung, atau mengikuti pelatihan bersama KEI.
             </p>
+            {partners.some((p) => p.isExample) && (
+              <p style={{ margin: "6px auto 0", fontSize: 13 }}>
+                Logo berlabel CONTOH adalah contoh tampilan, bukan partner resmi KEI.
+              </p>
+            )}
           </div>
           <div
-            className="marquee marquee-left"
+            className="marquee marquee-right"
             role="region"
-            aria-label="Carousel logo perusahaan partner yang bergeser otomatis ke kiri"
+            aria-label="Carousel logo perusahaan partner yang bergeser otomatis ke kanan"
           >
             <div
               className="marquee-track"
@@ -1168,8 +1415,15 @@ function HomePage({
                         className="partner-logo marquee-logo"
                         aria-hidden={copy > 0 ? true : undefined}
                       >
-                        {p.logoUrl ? (
-                          <img src={p.logoUrl} alt={`Logo ${p.name}`} loading="lazy" />
+                        {p.isExample && (
+                          <span className="pill amber partner-example-badge">CONTOH</span>
+                        )}
+                        {partnerLogoSrc(p.logoUrl, p.exampleKey) ? (
+                          <img
+                            src={partnerLogoSrc(p.logoUrl, p.exampleKey) ?? undefined}
+                            alt={`Logo ${p.name}${p.isExample ? " (contoh)" : ""}`}
+                            loading="lazy"
+                          />
                         ) : (
                           <span className="partner-name-only">{p.name}</span>
                         )}
@@ -1183,6 +1437,15 @@ function HomePage({
           </div>
         </section>
       )}
+
+      <TestimonialForm
+        token={token}
+        user={user}
+        courses={catalog.data?.courses ?? []}
+        openAuth={openAuth}
+        showToast={showToast}
+        focusSignal={testimonialFocusSignal}
+      />
     </main>
   );
 }
