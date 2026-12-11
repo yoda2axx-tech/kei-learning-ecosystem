@@ -1154,8 +1154,8 @@ async function seedExamplePartners(
   return { inserted, totalExamples: existingExamples.length + inserted };
 }
 
-// Akun peserta contoh untuk ganti profil cepat di header; dibuat sekali
-// saja bila belum ada (peserta@kei.test, peran member).
+// Akun peserta contoh KEI; dibuat sekali saja bila belum ada
+// (peserta@kei.test, peran member). Login manual seperti akun biasa.
 async function ensurePesertaExample(db: Db): Promise<void> {
   const rows = await db
     .select({ id: schema.users.id })
@@ -1179,7 +1179,7 @@ async function ensurePesertaExample(db: Db): Promise<void> {
       passwordHash: await hashPassword("peserta123", salt),
       salt,
       role: "member",
-      headline: "Akun peserta contoh untuk ganti profil cepat",
+      headline: "Akun peserta contoh KEI",
       city: "",
       referralCode: code,
     })
@@ -1710,7 +1710,7 @@ export const Actions = {
 
   seedExamplePartners: defineAction({
     description:
-      "Mengisi 20 logo perusahaan contoh berlabel CONTOH pada carousel partner di bawah testimoni Beranda dan memastikan akun peserta contoh untuk ganti profil cepat tersedia; logo contoh hanya di-seed sekali dan tidak menghidupkan lagi yang sudah dihapus admin.",
+      "Mengisi 20 logo perusahaan contoh berlabel CONTOH pada carousel partner di bawah testimoni Beranda dan memastikan akun peserta contoh KEI tersedia; logo contoh hanya di-seed sekali dan tidak menghidupkan lagi yang sudah dihapus admin.",
     request: z.object({}),
     response: z.object({
       ok: z.literal(true),
@@ -1867,46 +1867,6 @@ export const Actions = {
       const hash = await hashPassword(args.password, user.salt);
       if (hash !== user.passwordHash) throw new Error("Kata sandi salah. Coba lagi.");
       const token = await startSession(db, user.id);
-      return { token, user: pubUser(user) };
-    },
-  }),
-
-  quickSwitchProfile: defineAction({
-    description:
-      "Ganti profil cepat dari header tanpa mengetik email/kata sandi: Admin/Peserta hanya bila sesi profil itu yang tersimpan masih berlaku, supaya pengunjung tidak bisa mengambil alih akun admin atau peserta contoh tanpa pernah masuk.",
-    request: z.object({ profile: z.enum(["admin", "peserta"]), token: tokenField }),
-    response: z.object({ token: z.string(), user: userShape }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      await seedCatalog(db);
-      const current = await userFromToken(db, args.token);
-      if (args.profile === "admin" && (!current || current.role !== "admin")) {
-        throw new Error(
-          "Masuk dulu sebagai admin sekali lewat tombol Masuk; setelah itu ganti profil Admin bisa sekali klik.",
-        );
-      }
-      if (args.profile === "peserta" && (!current || current.email !== "peserta@kei.test")) {
-        throw new Error(
-          "Masuk dulu sebagai peserta contoh sekali lewat tombol Masuk; setelah itu ganti profil Peserta bisa sekali klik.",
-        );
-      }
-      // Profil tujuan: akun admin test untuk Admin (sesi admin tersimpan
-      // sudah terverifikasi di atas), akun peserta contoh itu sendiri
-      // untuk Peserta.
-      let user = current;
-      if (args.profile === "admin") {
-        const rows = await db
-          .select()
-          .from(schema.users)
-          .where(eq(schema.users.email, "admin@kei.test"))
-          .limit(1);
-        user = rows[0] ?? current;
-      }
-      if (!user) {
-        throw new Error("Akun profil belum tersedia di website ini.");
-      }
-      const token = await startSession(db, user.id);
-      ctx.invalidateQueries();
       return { token, user: pubUser(user) };
     },
   }),

@@ -61,6 +61,111 @@ const initials = (name: string) =>
 const roleLabel = (role: string) =>
   role === "admin" ? "Admin KEI" : role === "mentor" ? "Mentor" : "Member";
 
+// Rekap akun login: daftar akun yang pernah login di perangkat ini, disimpan
+// lokal di browser (localStorage) — bukan di server. Kata sandi tidak pernah
+// disimpan: untuk peserta/mentor, bila pilihan "ingat login" akun itu aktif,
+// yang tersimpan hanya token sesi login akun tersebut (bisa dihapus/dicabut
+// kapan saja), sehingga klik akun di rekap bisa langsung masuk tanpa mengetik
+// kata sandi. Akun ADMIN tidak pernah disimpan loginnya: klik akun admin di
+// rekap hanya mengisi email, kata sandi selalu diketik manual.
+type LoginRecapAccount = {
+  email: string;
+  name: string;
+  role: string;
+  lastLoginAt: number;
+  rememberLogin?: boolean;
+  savedToken?: string;
+};
+const LOGIN_RECAP_KEY = "kei-login-recap";
+const loginRecapRoleLabel = (role: string) =>
+  role === "admin" ? "Admin" : role === "mentor" ? "Mentor" : "Peserta";
+
+function loadLoginRecap(): LoginRecapAccount[] {
+  try {
+    const raw = localStorage.getItem(LOGIN_RECAP_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const accounts = parsed
+      .filter(
+        (a): a is LoginRecapAccount & { password?: unknown; rememberPassword?: unknown } =>
+          typeof a === "object" && a !== null &&
+          typeof (a as LoginRecapAccount).email === "string" &&
+          typeof (a as LoginRecapAccount).name === "string" &&
+          typeof (a as LoginRecapAccount).role === "string" &&
+          typeof (a as LoginRecapAccount).lastLoginAt === "number",
+      )
+      // Buang field kata sandi lama bila ada: kata sandi tidak disimpan.
+      .map((a) => ({
+        email: a.email,
+        name: a.name,
+        role: a.role,
+        lastLoginAt: a.lastLoginAt,
+        rememberLogin:
+          a.role === "admin"
+            ? false
+            : typeof a.rememberLogin === "boolean"
+              ? a.rememberLogin
+              : typeof a.rememberPassword === "boolean"
+                ? a.rememberPassword
+                : undefined,
+        savedToken:
+          a.role !== "admin" && typeof a.savedToken === "string" ? a.savedToken : undefined,
+      }))
+      .sort((a, b) => b.lastLoginAt - a.lastLoginAt);
+    if (
+      parsed.some(
+        (a) =>
+          typeof a === "object" && a !== null &&
+          ("password" in a ||
+            ((a as LoginRecapAccount).role === "admin" &&
+              typeof (a as LoginRecapAccount).savedToken === "string")),
+      )
+    ) {
+      saveLoginRecap(accounts);
+    }
+    return accounts;
+  } catch {
+    return [];
+  }
+}
+
+function saveLoginRecap(accounts: LoginRecapAccount[]) {
+  try {
+    localStorage.setItem(LOGIN_RECAP_KEY, JSON.stringify(accounts.slice(0, 8)));
+  } catch {
+    // Penyimpanan tidak tersedia: rekap hanya tidak tersimpan di perangkat ini.
+  }
+}
+
+function recordLoginRecap(
+  user: { email: string; name: string; role: string },
+  opts: { token: string; rememberLogin: boolean },
+) {
+  const rest = loadLoginRecap().filter(
+    (a) => a.email.toLowerCase() !== user.email.toLowerCase(),
+  );
+  // Admin tidak pernah disimpan loginnya, apa pun pilihan di form.
+  const canRemember = opts.rememberLogin && user.role !== "admin";
+  saveLoginRecap([
+    {
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      lastLoginAt: Date.now(),
+      rememberLogin: canRemember,
+      ...(canRemember && opts.token ? { savedToken: opts.token } : {}),
+    },
+    ...rest,
+  ]);
+}
+
+const fmtLastLogin = (ts: number) =>
+  new Date(ts).toLocaleString("id-ID", {
+    day: "numeric", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit",
+  });
+
 // Centang verifikasi biru dari admin, tampil di samping nama anggota terverifikasi.
 function VerifiedBadge({ size = 16 }: { size?: number }) {
   return (
@@ -156,24 +261,36 @@ export function App() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState<Page>("home");
   const [drawer, setDrawer] = useState(false);
-  const [savedToken, setSavedToken] = useState<string>(() => localStorage.getItem("kei-token") ?? "");
-  // Mode Guest dari ganti profil cepat: tampilan tamu tanpa menghapus sesi
-  // login tersimpan, supaya bisa kembali ke Admin/Peserta sekali klik.
-  const [guestMode, setGuestMode] = useState<boolean>(() => {
+  const [savedToken, setSavedToken] = useState<string>(() => {
     try {
-      return localStorage.getItem("kei-guest-mode") === "1";
+      // Sisa mode Guest dari ganti profil cepat yang sudah dihapus: sesi
+      // yang dulu disembunyikan tidak dihidupkan lagi, login manual saja.
+      if (localStorage.getItem("kei-guest-mode") === "1") return "";
     } catch {
-      return false;
+      // Penyimpanan tidak tersedia: lanjut tanpa sesi tersimpan.
     }
+    return localStorage.getItem("kei-token") ?? "";
   });
-  const token = guestMode ? "" : savedToken;
+  const token = savedToken;
+  // Bersihkan penanda ganti profil cepat lama dari perangkat ini.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("kei-guest-mode") === "1") {
+        localStorage.removeItem("kei-token");
+      }
+      localStorage.removeItem("kei-guest-mode");
+      localStorage.removeItem("kei-admin-token");
+      localStorage.removeItem("kei-peserta-token");
+    } catch {
+      // Penyimpanan tidak tersedia: tidak ada yang perlu dibersihkan.
+    }
+  }, []);
   const [authOpen, setAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
   // Pengunjung yang menekan "Bagikan Testimonimu" atau kartu Placement Test
   // di Beranda diarahkan login dulu, lalu dikembalikan ke titik awalnya
   // setelah berhasil masuk.
   const [authIntent, setAuthIntent] = useState<"testimonial" | "placement" | null>(null);
-  const [authInitialEmail, setAuthInitialEmail] = useState("");
   const [testimonialFocusSignal, setTestimonialFocusSignal] = useState(0);
   const [placementFocusSignal, setPlacementFocusSignal] = useState(0);
   const [placementStartSignal, setPlacementStartSignal] = useState(0);
@@ -215,19 +332,6 @@ export function App() {
     }
   }, [token, meQuery.data]);
 
-  // Simpan sesi admin/peserta contoh yang pernah masuk supaya ganti profil
-  // tetap sekali klik dari profil lain/Guest, tanpa memberi akses akun itu
-  // ke pengunjung yang belum pernah masuk sebagai profil tersebut.
-  useEffect(() => {
-    if (!token || !user) return;
-    try {
-      if (user.role === "admin") localStorage.setItem("kei-admin-token", token);
-      if (user.email === "peserta@kei.test") localStorage.setItem("kei-peserta-token", token);
-    } catch {
-      // Penyimpanan tidak tersedia: ganti profil minta masuk lagi.
-    }
-  }, [token, user?.role, user?.email]);
-
   const go = (p: Page) => {
     setPage(p);
     setDrawer(false);
@@ -247,7 +351,6 @@ export function App() {
   const openAuth = (tab: "login" | "register", intent: "testimonial" | "placement" | null = null) => {
     setAuthTab(tab);
     setAuthIntent(intent);
-    setAuthInitialEmail("");
     setAuthOpen(true);
     setDrawer(false);
   };
@@ -304,8 +407,6 @@ export function App() {
 
   const onAuthed = (newToken: string, name: string) => {
     localStorage.setItem("kei-token", newToken);
-    localStorage.removeItem("kei-guest-mode");
-    setGuestMode(false);
     setSavedToken(newToken);
     setAuthOpen(false);
     void queryClient.invalidateQueries();
@@ -325,13 +426,15 @@ export function App() {
   };
 
   const logout = useMutation({
-    mutationFn: () => api.logout({ token }),
+    mutationFn: async () => {
+      // Sesi yang tersimpan di rekap login perangkat ini tidak dicabut saat
+      // keluar, supaya klik akun di rekap tetap bisa langsung masuk lagi.
+      // Menghapus login tersimpan dari rekap yang mencabut sesi itu.
+      const savedInRecap = loadLoginRecap().some((a) => a.savedToken && a.savedToken === token);
+      if (!savedInRecap) await api.logout({ token });
+    },
     onSettled: () => {
       localStorage.removeItem("kei-token");
-      localStorage.removeItem("kei-admin-token");
-      localStorage.removeItem("kei-peserta-token");
-      localStorage.removeItem("kei-guest-mode");
-      setGuestMode(false);
       setSavedToken("");
       setPage("home");
       setDrawer(false);
@@ -339,102 +442,6 @@ export function App() {
       showToast("Kamu sudah keluar. Sampai jumpa lagi!");
     },
   });
-
-  // Ganti profil cepat di header: Admin/Peserta masuk tanpa mengetik
-  // email/kata sandi dan tanpa log out; Guest kembali ke tampilan tamu
-  // tanpa menghapus sesi tersimpan.
-  const quickSwitch = useMutation({
-    mutationFn: (profile: "admin" | "peserta") =>
-      api.quickSwitchProfile({
-        profile,
-        token:
-          profile === "admin"
-            ? (localStorage.getItem("kei-admin-token") ?? savedToken)
-            : (localStorage.getItem("kei-peserta-token") ?? savedToken),
-      }),
-    onSuccess: (data, profile) => {
-      localStorage.setItem("kei-token", data.token);
-      if (profile === "admin") localStorage.setItem("kei-admin-token", data.token);
-      if (profile === "peserta") localStorage.setItem("kei-peserta-token", data.token);
-      localStorage.removeItem("kei-guest-mode");
-      setGuestMode(false);
-      setSavedToken(data.token);
-      setAuthOpen(false);
-      void queryClient.invalidateQueries();
-      if (profile === "admin") {
-        setAdminInitialTab("sales");
-        go("admin");
-        showToast(`Profil Admin aktif: ${data.user.name}. Dashboard Admin terbuka.`);
-      } else {
-        go("learning");
-        showToast(`Profil Peserta aktif: ${data.user.name}. Selamat belajar!`);
-      }
-    },
-    onError: (e, profile) => {
-      showToast(errText(e));
-      // Belum pernah masuk sebagai profil itu di perangkat ini: buka form
-      // masuk sekali (email profil terisi otomatis); sesudah itu tombol
-      // profil bekerja sekali klik.
-      openAuth("login");
-      setAuthInitialEmail(profile === "admin" ? "admin@kei.test" : "peserta@kei.test");
-    },
-  });
-
-  const switchToGuest = () => {
-    try {
-      localStorage.setItem("kei-guest-mode", "1");
-    } catch {
-      // Penyimpanan tidak tersedia: mode tamu tetap berlaku kunjungan ini.
-    }
-    setGuestMode(true);
-    void queryClient.invalidateQueries();
-    go("home");
-    showToast("Profil Guest aktif: tampilan tamu tanpa login. Sesi loginmu tetap tersimpan.");
-  };
-
-  const activeProfile: "admin" | "peserta" | "guest" | null =
-    guestMode || !user
-      ? "guest"
-      : user.role === "admin"
-        ? "admin"
-        : user.email === "peserta@kei.test"
-          ? "peserta"
-          : null;
-
-  const profileSwitcher = (
-    <div className="profile-switcher" role="group" aria-label="Ganti profil cepat">
-      <button
-        type="button"
-        className={activeProfile === "admin" ? "active" : ""}
-        aria-label="Ganti profil ke Admin"
-        aria-pressed={activeProfile === "admin"}
-        disabled={quickSwitch.isPending}
-        onClick={() => quickSwitch.mutate("admin")}
-      >
-        Admin
-      </button>
-      <button
-        type="button"
-        className={activeProfile === "peserta" ? "active" : ""}
-        aria-label="Ganti profil ke Peserta"
-        aria-pressed={activeProfile === "peserta"}
-        disabled={quickSwitch.isPending}
-        onClick={() => quickSwitch.mutate("peserta")}
-      >
-        Peserta
-      </button>
-      <button
-        type="button"
-        className={activeProfile === "guest" ? "active" : ""}
-        aria-label="Ganti profil ke Guest"
-        aria-pressed={activeProfile === "guest"}
-        disabled={quickSwitch.isPending}
-        onClick={switchToGuest}
-      >
-        Guest
-      </button>
-    </div>
-  );
 
   const navItem = (p: Page, label: string, icon: ReactNode, badge?: number) => (
     <button
@@ -577,7 +584,6 @@ export function App() {
                     <small className="sub">{roleLabel(user.role)}</small>
                   )}
                 </div>
-                {profileSwitcher}
                 <button
                   type="button"
                   className="btn outline small top-logout"
@@ -592,7 +598,6 @@ export function App() {
                 <button type="button" className="btn outline small" onClick={() => openAuth("login")}>
                   Masuk
                 </button>
-                {profileSwitcher}
                 <button type="button" className="btn primary small" onClick={() => openAuth("register")}>
                   Daftar
                 </button>
@@ -770,8 +775,6 @@ export function App() {
 
       {authOpen && (
         <AuthModal
-          key={authInitialEmail}
-          initialEmail={authInitialEmail}
           tab={authTab}
           setTab={setAuthTab}
           close={() => {
@@ -796,17 +799,19 @@ export function App() {
 // ---------- auth ----------
 
 function AuthModal({
-  tab, setTab, close, onAuthed, notice, initialEmail = "",
+  tab, setTab, close, onAuthed, notice,
 }: {
   tab: "login" | "register";
   setTab: (t: "login" | "register") => void;
   close: () => void;
   onAuthed: (token: string, name: string) => void;
   notice?: string;
-  initialEmail?: string;
 }) {
   const [name, setName] = useState("");
-  const [email, setEmail] = useState(initialEmail);
+  const [email, setEmail] = useState("");
+  // Rekap akun yang pernah login di perangkat ini (localStorage).
+  const [loginRecap, setLoginRecap] = useState<LoginRecapAccount[]>(() => loadLoginRecap());
+  const passwordRef = useRef<HTMLInputElement | null>(null);
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"member" | "mentor">("member");
   const [headline, setHeadline] = useState("");
@@ -814,20 +819,88 @@ function AuthModal({
   const [birthDate, setBirthDate] = useState("");
   const [referralCode, setReferralCode] = useState("");
   const [error, setError] = useState("");
+  // Pilihan "ingat login" untuk akun peserta/mentor yang sedang masuk
+  // (aktif secara bawaan, bisa dimatikan per akun); tidak berlaku untuk
+  // akun admin. Tersimpan per akun di rekap login perangkat ini.
+  const [rememberLogin, setRememberLogin] = useState(true);
 
   const submit = useMutation({
-    mutationFn: async () =>
-      tab === "login"
-        ? await api.login({ email, password })
-        : await api.register({ name, email, password, role, headline, city, birthDate, referralCode }),
-    onSuccess: (data) => onAuthed(data.token, data.user.name),
+    mutationFn: async (v: {
+      mode: "login" | "register";
+      email: string;
+      password: string;
+      rememberLogin: boolean;
+    }) =>
+      v.mode === "login"
+        ? await api.login({ email: v.email, password: v.password })
+        : await api.register({
+            name, email: v.email, password: v.password,
+            role, headline, city, birthDate, referralCode,
+          }),
+    onSuccess: (data, v) => {
+      // Catat/perbarui akun ini di rekap login perangkat; token sesi hanya
+      // ikut tersimpan bila "ingat login" akun ini aktif. Kata sandi tidak
+      // pernah disimpan.
+      const previous = loadLoginRecap().find(
+        (a) => a.email.toLowerCase() === data.user.email.toLowerCase(),
+      );
+      if (previous?.savedToken && previous.savedToken !== data.token) {
+        void api.logout({ token: previous.savedToken }).catch(() => undefined);
+      }
+      recordLoginRecap(data.user, {
+        token: data.token,
+        rememberLogin: v.rememberLogin,
+      });
+      onAuthed(data.token, data.user.name);
+    },
     onError: (e) => setError(errText(e)),
   });
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError("");
-    submit.mutate();
+    submit.mutate({ mode: tab, email, password, rememberLogin });
+  };
+
+  // Masuk langsung memakai token sesi tersimpan akun di rekap (tanpa kata
+  // sandi). Token yang sudah tidak berlaku dihapus dari rekap.
+  const savedLogin = useMutation({
+    mutationFn: async (account: LoginRecapAccount) => {
+      const data = await api.me({ token: account.savedToken ?? "" });
+      if (!data.user || data.user.email.toLowerCase() !== account.email.toLowerCase()) {
+        throw new Error("Sesi tersimpan sudah tidak berlaku. Masuk manual dengan kata sandimu.");
+      }
+      return { account, user: data.user };
+    },
+    onSuccess: ({ account, user }) => {
+      recordLoginRecap(user, { token: account.savedToken ?? "", rememberLogin: true });
+      onAuthed(account.savedToken ?? "", user.name);
+    },
+    onError: (e, account) => {
+      const next = loginRecap.map((a) =>
+        a.email === account.email ? { ...a, savedToken: undefined } : a,
+      );
+      setLoginRecap(next);
+      saveLoginRecap(next);
+      setPassword("");
+      setError(errText(e));
+      passwordRef.current?.focus();
+    },
+  });
+
+  // Klik akun di rekap: berlogin tersimpan langsung masuk; tanpa login
+  // tersimpan hanya email yang terisi, kata sandi diketik manual.
+  const pickRecapAccount = (account: LoginRecapAccount) => {
+    setEmail(account.email);
+    setError("");
+    setRememberLogin(account.role === "admin" ? false : (account.rememberLogin ?? true));
+    if (account.role !== "admin" && account.savedToken) {
+      setPassword("");
+      savedLogin.mutate(account);
+    } else {
+      setPassword("");
+      passwordRef.current?.focus();
+    }
   };
 
   return (
@@ -854,6 +927,96 @@ function AuthModal({
           </button>
         </div>
         <form onSubmit={onSubmit}>
+          {tab === "login" && loginRecap.length > 0 && (
+            <section className="login-recap" aria-label="Rekap akun login di perangkat ini">
+              <b className="login-recap-title">Akun yang pernah login di perangkat ini</b>
+              <p className="sub login-recap-note">
+                Klik akun berlogin tersimpan untuk langsung masuk tanpa mengetik
+                kata sandi. Akun lain hanya mengisi email — kata sandinya diketik manual.
+              </p>
+              <div className="login-recap-list">
+                {loginRecap.map((account) => (
+                  <div key={account.email} className="login-recap-row">
+                    <button
+                      type="button"
+                      className="login-recap-pick"
+                      disabled={submit.isPending || savedLogin.isPending}
+                      aria-label={
+                        account.savedToken
+                          ? `Masuk langsung sebagai ${account.email} (${loginRecapRoleLabel(account.role)})`
+                          : `Isi email ${account.email} (${loginRecapRoleLabel(account.role)})`
+                      }
+                      onClick={() => pickRecapAccount(account)}
+                    >
+                      <span className="avatar login-recap-avatar" aria-hidden>
+                        {initials(account.name)}
+                      </span>
+                      <span className="login-recap-main">
+                        <b>
+                          {account.name}{" "}
+                          <span className="pill">{loginRecapRoleLabel(account.role)}</span>
+                        </b>
+                        <small>{account.email}</small>
+                        <small>Terakhir login {fmtLastLogin(account.lastLoginAt)}</small>
+                        <small>
+                          {account.role === "admin"
+                            ? "Akun admin — kata sandi selalu diketik manual"
+                            : account.savedToken
+                              ? "Login tersimpan di perangkat ini — klik untuk langsung masuk"
+                              : "Login tidak tersimpan — klik hanya mengisi email"}
+                        </small>
+                      </span>
+                    </button>
+                    <span className="login-recap-actions">
+                      {account.savedToken && (
+                        <button
+                          type="button"
+                          className="login-recap-forget"
+                          aria-label={`Hapus login tersimpan untuk ${account.email}`}
+                          onClick={() => {
+                            // Cabut sesi tersimpan di server, lalu hapus dari rekap.
+                            void api.logout({ token: account.savedToken ?? "" }).catch(
+                              () => undefined,
+                            );
+                            const next = loginRecap.map((a) =>
+                              a.email === account.email
+                                ? { ...a, savedToken: undefined, rememberLogin: false }
+                                : a,
+                            );
+                            setLoginRecap(next);
+                            saveLoginRecap(next);
+                            if (email.toLowerCase() === account.email.toLowerCase()) {
+                              setRememberLogin(false);
+                              setPassword("");
+                            }
+                          }}
+                        >
+                          Hapus login tersimpan
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="login-recap-remove"
+                        aria-label={`Hapus ${account.email} dari rekap akun login`}
+                        onClick={() => {
+                          if (account.savedToken) {
+                            void api.logout({ token: account.savedToken }).catch(
+                              () => undefined,
+                            );
+                          }
+                          const next = loginRecap.filter((a) => a.email !== account.email);
+                          setLoginRecap(next);
+                          saveLoginRecap(next);
+                        }}
+                      >
+                        <X size={16} aria-hidden />
+                      </button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           {tab === "register" && (
             <>
               <label className="flabel" htmlFor="auth-name">Nama lengkap</label>
@@ -882,9 +1045,17 @@ function AuthModal({
           )}
           <label className="flabel" htmlFor="auth-email">Email</label>
           <input id="auth-email" className="field" type="email" value={email} {...FIELDS.register.email} required
-            onChange={(e) => setEmail(e.target.value)} placeholder="nama@email.com" autoComplete="email" />
+            onChange={(e) => {
+              setEmail(e.target.value);
+              const known = loginRecap.find(
+                (a) => a.email.toLowerCase() === e.target.value.trim().toLowerCase(),
+              );
+              if (known) {
+                setRememberLogin(known.role === "admin" ? false : (known.rememberLogin ?? true));
+              }
+            }} placeholder="nama@email.com" autoComplete="email" />
           <label className="flabel" htmlFor="auth-password">Kata sandi</label>
-          <input id="auth-password" className="field" type="password" value={password} {...FIELDS.register.password} required
+          <input id="auth-password" ref={passwordRef} className="field" type="password" value={password} {...FIELDS.register.password} required
             onChange={(e) => setPassword(e.target.value)}
             placeholder={tab === "register" ? "Minimal 6 karakter" : "Kata sandi kamu"}
             autoComplete={tab === "register" ? "new-password" : "current-password"} />
@@ -900,6 +1071,33 @@ function AuthModal({
                 Akun baru terdaftar sebagai member atau mentor. Peran admin diberikan oleh admin KEI.
               </p>
             </>
+          )}
+          {loginRecap.some(
+            (a) => a.role === "admin" && a.email.toLowerCase() === email.trim().toLowerCase(),
+          ) ? (
+            <div className="form-ok" role="status">
+              Akun admin: kata sandi selalu diketik manual dan login admin tidak
+              pernah disimpan di perangkat ini.
+            </div>
+          ) : (
+          <label className="remember-password" htmlFor="auth-remember-login">
+            <input
+              id="auth-remember-login"
+              type="checkbox"
+              checked={rememberLogin}
+              onChange={(e) => setRememberLogin(e.target.checked)}
+            />
+            <span>
+              <b>Ingat login saya di perangkat ini</b>
+              <small>
+                Klik akun ini di rekap bisa langsung masuk tanpa mengetik kata
+                sandi. Kata sandimu tidak disimpan — yang tersimpan lokal hanya
+                sesi login akun ini, dan bisa dihapus kapan saja dari rekap.
+                Hanya aktifkan di perangkat pribadi: siapa pun yang memegang
+                perangkat ini bisa masuk ke akun tersebut.
+              </small>
+            </span>
+          </label>
           )}
           {error && <div className="form-error" role="alert">{error}</div>}
           <button type="submit" className="btn primary" style={{ width: "100%" }} disabled={submit.isPending}>
@@ -2087,10 +2285,6 @@ const COURSE_TIERS = [
   { label: "Lanjutan", from: 7, to: 10 },
 ] as const;
 
-function isTieredCourse(course: Course): boolean {
-  return courseTrack(course) !== "excel" && course.lessons.length > 0;
-}
-
 function TieredLessonList({
   course, onToggle,
 }: {
@@ -2747,14 +2941,6 @@ function CourseModal({
     },
     onError: (e) => setError(errText(e)),
   });
-  const toggle = useMutation({
-    mutationFn: (v: { lessonId: number; done: boolean }) => api.toggleLesson({ token, ...v }),
-    onSuccess: () => void queryClient.invalidateQueries(),
-    onError: (e) => showToast(errText(e)),
-  });
-
-  const pct = course.lessons.length > 0 ? Math.round((course.doneCount / course.lessons.length) * 100) : 0;
-
   return (
     <div className="modal-back" role="dialog" aria-modal="true" aria-label={`Detail kursus ${course.title}`}>
       <div className="modal-box">
@@ -2771,44 +2957,11 @@ function CourseModal({
         />
         <span className="pill">{course.level}</span>
         <p className="sub">{course.description}</p>
+        {/* Modal berhenti di baris meta ini (mis. "… • 10 materi • Kursus
+            inti"): daftar judul materi sengaja tidak ditampilkan di modal
+            detail, untuk semua course. Jumlah materi tetap terlihat di
+            baris meta tersebut. */}
         <p className="sub" style={{ fontSize: 13.5 }}>{course.tagline}</p>
-
-        {course.lessons.length > 0 && (
-          <>
-            <b style={{ fontFamily: "Archivo, sans-serif" }}>
-              Materi ({course.lessons.length}){course.enrolled ? ` — ${pct}% selesai` : ""}
-            </b>
-            {course.enrolled && (
-              <div className="progress" style={{ margin: "8px 0 4px" }}><span style={{ width: `${pct}%` }} /></div>
-            )}
-            {isTieredCourse(course) ? (
-              <TieredLessonList
-                course={course}
-                onToggle={(lessonId, done) => toggle.mutate({ lessonId, done })}
-              />
-            ) : (
-            <div>
-              {course.lessons.map((l, i) => (
-                <div key={l.id} className="lesson-row">
-                  {course.enrolled ? (
-                    <input
-                      type="checkbox"
-                      checked={l.done}
-                      aria-label={`Tandai materi selesai: ${l.title}`}
-                      onChange={(e) => toggle.mutate({ lessonId: l.id, done: e.target.checked })}
-                    />
-                  ) : (
-                    <span className="pill gray">{i + 1}</span>
-                  )}
-                  <span style={{ textDecoration: l.done ? "line-through" : "none", color: l.done ? "var(--dim)" : "inherit" }}>
-                    {l.title}
-                  </span>
-                </div>
-              ))}
-            </div>
-            )}
-          </>
-        )}
 
         {error && <div className="form-error" role="alert">{error}</div>}
 
@@ -2816,7 +2969,10 @@ function CourseModal({
           <div className="form-ok">Course ini segera hadir dan belum bisa dibeli karena harganya belum ditentukan. Pantau terus halaman Learning, ya.</div>
         ) : course.enrolled ? (
           <p className="sub" style={{ fontSize: 13.5 }}>
-            Centang materi yang sudah kamu selesaikan untuk mencatat progres dan mengumpulkan points.
+            Kursus ini sudah aktif di akunmu
+            {course.lessons.length > 0
+              ? ` — progresmu ${course.doneCount} dari ${course.lessons.length} materi selesai.`
+              : "."}
           </p>
         ) : order ? (
           <div className="card" style={{ background: "#fffaf0", borderColor: "#f3d29a", marginTop: 14 }}>
